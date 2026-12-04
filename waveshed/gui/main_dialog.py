@@ -6,6 +6,7 @@ Site Analysis, P2P Link, Assets, and Settings.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from typing import Optional
 
@@ -17,6 +18,8 @@ from qgis.PyQt.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QRadioButton,
+    QScrollArea,
+    QTableWidget,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -41,6 +44,102 @@ _GEOMETRY_KEY = "waveshed/main_dialog_geometry"
 #: scroll — and Qt opens a dialog at its minimum when nothing else is set.
 _DEFAULT_SIZE = (980, 780)
 
+#: Table rows (plus header) a table keeps before its page starts to scroll.
+#: Two, not more: the 360° page (two tables) then still fits the default
+#: window without a scrollbar (measured offscreen, QGIS 3.22: content minimum
+#: 660 px in a 689 px viewport; three rows needed 727).
+#: Without a floor the layouts shrank the sites / layer tables to a sliver
+#: instead of scrolling the page (owner, 2026-12-04: "our window can be
+#: squished").
+_TABLE_MIN_ROWS = 2
+
+#: Smallest window. The tall tabs scroll inside it (``_ScrollingTabs``); the
+#: old 900x600 floor was taller than a 1366x768 laptop screen at 150 %.
+_MIN_SIZE = (640, 420)
+
+
+class _NoHeightForWidthLayout(QVBoxLayout):
+    """A box layout QScrollArea sizes by its minimum, not its preferred
+    height for the width (see :func:`_scroll_area`)."""
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 — Qt override
+        return False
+
+
+def _scroll_area(page: QWidget) -> QScrollArea:
+    """*page* in a frameless, resizable scroll area that scrolls only once
+    the page is below its MINIMUM height.
+
+    The page goes in through a holder whose layout declares no
+    height-for-width: QScrollArea asks such a layout for its PREFERRED height
+    at the viewport's width (a word-wrapped label anywhere is enough), so the
+    360° page scrolled 180 px early in the default window (measured
+    offscreen, QGIS 3.22).
+    """
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    holder = QWidget()
+    holder_layout = _NoHeightForWidthLayout(holder)
+    holder_layout.setContentsMargins(0, 0, 0, 0)
+    holder_layout.addWidget(page)
+    scroll.setWidget(holder)
+    return scroll
+
+
+class _ScrollingTabs(QTabWidget):
+    """A QTabWidget whose tall pages sit in a scroll area.
+
+    ``addScrollTab`` wraps the page; ``indexOf`` / ``setCurrentWidget`` /
+    ``widget`` / ``currentWidget`` speak in terms of the PAGE, so callers
+    keep using ``self.site_tab`` etc. and never see the wrapper.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._wrapper_of: dict = {}
+        self._page_of: dict = {}
+
+    def addScrollTab(self, page: QWidget, label: str) -> int:
+        scroll = _scroll_area(page)
+        _floor_table_heights(page)
+        self._wrapper_of[id(page)] = scroll
+        self._page_of[id(scroll)] = page
+        return self.addTab(scroll, label)
+
+    def _outer(self, widget):
+        return self._wrapper_of.get(id(widget), widget)
+
+    def _inner(self, widget):
+        if widget is None:
+            return None
+        return self._page_of.get(id(widget), widget)
+
+    def indexOf(self, widget) -> int:  # noqa: N802 — Qt override
+        return super().indexOf(self._outer(widget))
+
+    def setCurrentWidget(self, widget) -> None:  # noqa: N802 — Qt override
+        super().setCurrentWidget(self._outer(widget))
+
+    def widget(self, index: int):
+        return self._inner(super().widget(index))
+
+    def currentWidget(self):  # noqa: N802 — Qt override
+        return self._inner(super().currentWidget())
+
+
+def _floor_table_heights(page: QWidget, rows: int = _TABLE_MIN_ROWS) -> None:
+    """Give every table on *page* room for its header and *rows* rows, so a
+    short window scrolls the page instead of squashing the table."""
+    for table in page.findChildren(QTableWidget):
+        with contextlib.suppress(Exception):  # sizing is cosmetic
+            header_h = table.horizontalHeader().sizeHint().height()
+            row_h = table.verticalHeader().defaultSectionSize()
+            need = header_h + rows * row_h + 2 * table.frameWidth()
+            if table.minimumHeight() < need:
+                table.setMinimumHeight(need)
+
+
 _MIN_ALT_TOOLTIP = (
     "LOS Floor map: for every location, the lowest altitude "
     "(AGL) at which it first gains line-of-sight to the transmitter.\n"
@@ -61,7 +160,9 @@ class AetherMainDialog(QDialog):
         # two more columns than LOS (Asset, AZ Rotation) and totals ~785 px of
         # fixed columns before Location gets any. At the old 640 the table was
         # narrower than its own contents in the mode that needs it most.
-        self.setMinimumSize(900, 600)
+        # The tall tabs scroll (``_ScrollingTabs``), so this is only a floor
+        # for the mode row and the tab bar.
+        self.setMinimumSize(*_MIN_SIZE)
 
         # Non-modal: clean up on close and float as a proper window
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -199,7 +300,7 @@ class AetherMainDialog(QDialog):
         layout.addLayout(mode_row)
 
         # ---- Tabs ----
-        self.tabs = QTabWidget()
+        self.tabs = _ScrollingTabs()
 
         self.site_tab = SiteAnalysisTab(self)
         self.p2p_tab = P2PTab(self)
@@ -208,10 +309,13 @@ class AetherMainDialog(QDialog):
         self.settings_tab = self._build_settings_tab()
         self.help_tab = HelpTab(self)
 
-        self.tabs.addTab(self.site_tab, "360\u00B0")
-        self.tabs.addTab(self.p2p_tab, "P2P Link")
+        # Scroll only the tall form pages. Assets scrolls its own editor and
+        # Help is a browser; Settings scrolls inside (its Save button stays
+        # in view, _build_settings_tab).
+        self.tabs.addScrollTab(self.site_tab, "360\u00B0")
+        self.tabs.addScrollTab(self.p2p_tab, "P2P Link")
         self.tabs.addTab(self.asset_tab, "Assets")
-        self.tabs.addTab(self.converter_tab, "Map Converter")
+        self.tabs.addScrollTab(self.converter_tab, "Map Converter")
         self.tabs.addTab(self.settings_tab, "Settings")
         # Always last: Help is a reference, not a step in the workflow.
         self.tabs.addTab(self.help_tab, "Help")
@@ -229,7 +333,7 @@ class AetherMainDialog(QDialog):
         # Replace OK/Cancel with a single "Save Settings" button.
         self._settings_widget._button_box.setVisible(False)
         self._settings_widget.setWindowFlags(Qt.WindowType.Widget)
-        layout.addWidget(self._settings_widget)
+        layout.addWidget(_scroll_area(self._settings_widget))
 
         from qgis.PyQt.QtWidgets import QPushButton, QHBoxLayout as _HL
         btn_row = _HL()
