@@ -63,11 +63,11 @@ from qgis.core import (
     QgsVectorLayer,
     QgsWkbTypes,
 )
-from qgis.gui import QgsMapLayerComboBox
 
 from ..core import (openfreemap, osm_buildings, output_estimate,
                     hashes, process_memory, run_progress, terrain_adapter,
                     terrain_index)
+from . import layer_picker
 from . import terrain_folder_scan
 from ..core.binary_manager import binaries_warning, find_binary, with_details
 from .engine_notices import show_run_error
@@ -5377,12 +5377,16 @@ class MapConverterTab(QWidget):
         gl = QVBoxLayout(grp)
 
         add_row = QHBoxLayout()
-        self._combo_add = QgsMapLayerComboBox()
+        # Searchable popup (layer tree + filter) over the same filtered list.
+        self._combo_add = layer_picker.LayerPickerMapCombo()
         _set_layer_filters(self._combo_add)
         self._combo_add.setAllowEmptyLayer(True)
         self._combo_add.setShowCrs(True)
         self._combo_add.setMinimumWidth(200)
         add_row.addWidget(self._combo_add, 3)
+
+        self._btn_add_selected = layer_picker.make_selected_button()
+        add_row.addWidget(self._btn_add_selected)
 
         self._btn_add_layer = QPushButton("Add Layer")
         self._btn_add_layer.setToolTip("Add QGIS layer (DEM or buildings).")
@@ -5576,6 +5580,7 @@ class MapConverterTab(QWidget):
 
     def _connect_signals(self):
         self._btn_add_layer.clicked.connect(self._on_add_layer)
+        self._btn_add_selected.clicked.connect(self._on_use_selected_layer)
         self._btn_add_all_layers.clicked.connect(self._on_add_all_layers)
         self._btn_extent_all.clicked.connect(self._on_apply_extent_to_all)
         self._table.customContextMenuRequested.connect(
@@ -5614,6 +5619,14 @@ class MapConverterTab(QWidget):
             QMessageBox.warning(self, "No Layer", "Select a layer first.")
             return
         self._add_qgis_layer(layer)
+
+    def _on_use_selected_layer(self):
+        """"◎ Selected": put the layer selected in the QGIS Layers panel in
+        the Add Layer combo (Add Layer then adds it), or say why not."""
+        problem = layer_picker.use_selected_map_layer(self.iface, self._combo_add)
+        if problem:
+            layer_picker.notify(self.iface, self._btn_add_selected, problem)
+            self._log_msg(problem)
 
     def _layer_in_stack(self, layer) -> bool:
         """True if *layer* (same QGIS layer, or same source) is a row."""

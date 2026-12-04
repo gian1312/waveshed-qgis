@@ -620,6 +620,8 @@ def _built(module, tab_cls, builder, noop=()):
     mocks = {n: mock.MagicMock() for n in names}
     patches = [mock.patch.object(module, n, m) for n, m in mocks.items()]
     patches.append(mock.patch.object(module, "QPushButton", _Button))
+    # The searchable DEM combo and "◎ Selected" (gui/layer_picker.py).
+    patches.append(mock.patch.object(module, "layer_picker", mock.MagicMock()))
     tab = tab_cls.__new__(tab_cls)
     for name in noop:
         setattr(tab, name, lambda *a, **kw: None)

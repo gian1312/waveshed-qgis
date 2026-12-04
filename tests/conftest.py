@@ -335,7 +335,8 @@ _qtcore.Qt = type("Qt", (), {
         "DockWidgetArea", LeftDockWidgetArea=1, RightDockWidgetArea=2,
         TopDockWidgetArea=4, BottomDockWidgetArea=8,
     ),
-    "ItemDataRole": _enum_scope("ItemDataRole", DisplayRole=0, UserRole=0x0100),
+    "ItemDataRole": _enum_scope(
+        "ItemDataRole", DisplayRole=0, ToolTipRole=3, UserRole=0x0100),
     "ConnectionType": _enum_scope(
         "ConnectionType", AutoConnection=0, DirectConnection=1, QueuedConnection=2),
     "ItemFlag": _enum_scope(
@@ -366,6 +367,9 @@ _MockQThread.finished.__set_name__(_MockQThread, "finished")
 _qtcore.QThread = _MockQThread
 _qtcore.pyqtSignal = _MockSignalDescriptor
 _qtcore.QTimer = mock.MagicMock()
+_qtcore.QEvent = type("QEvent", (), {
+    "Type": _enum_scope("Type", KeyPress=6),
+})
 _qtcore.QUrl = type("QUrl", (), {"__init__": lambda self, *a, **kw: None})
 _qtcore.QByteArray = type("QByteArray", (), {"__init__": lambda self, *a, **kw: None})
 _qtcore.QSize = type("QSize", (), {"__init__": lambda self, *a, **kw: None})
@@ -384,7 +388,7 @@ _widget_names = [
     "QTextBrowser", "QTextEdit", "QProgressDialog", "QApplication",
     "QListWidget",
     "QListWidgetItem", "QScrollArea", "QStackedWidget", "QSlider", "QMenu",
-    "QDockWidget",
+    "QDockWidget", "QFrame", "QToolTip", "QTreeWidget", "QTreeWidgetItem",
 ]
 for name in _widget_names:
     if name in ("QWidget",):

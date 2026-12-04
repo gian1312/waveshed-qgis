@@ -634,7 +634,12 @@ else the last one picked — for a folder of DEM files or of pre-built
 of both analysis tabs (the last 8 picked, while they exist). The plugin's own
 coverage and P2P results
 are filtered out of the list; terrain the plugin generated is kept, because it
-is elevation data. The grey line below shows <b>Source resolution:</b>, or
+is elevation data. Opening the list shows the project's layer tree (groups
+kept, empty ones hidden) under the folders, with a filter line: type part of a
+layer or group name, <b>Enter</b> takes the first match, <b>Esc</b> closes; a
+name used twice is shown with its group path. <b>◎ Selected</b> takes the
+layer selected in the QGIS Layers panel, or says why it cannot be the DEM.
+The grey line below shows <b>Source resolution:</b>, or
 <b>Local directory:</b>, or a warning that the layer looks like
 imagery.</td></tr>
 <tr><td><b>Resolution (m):</b></td><td>2, 5, 10, 30, 90 or 250 — the computation
@@ -1076,7 +1081,9 @@ valid sample for a pixel wins, so put your best data at the top and move rows
 with <b>&#9650; Up</b> / <b>&#9660; Down</b>. Sources are added with:</p>
 <ul>
 <li><b>Add Layer</b> — a raster (or vector, for buildings) layer from the
-project, chosen in the dropdown beside the button.</li>
+project, chosen in the dropdown beside the button (the project's layer tree
+with a filter line, as in the 360&deg; tab's DEM list) or taken from the QGIS
+Layers panel with <b>◎ Selected</b>.</li>
 <li><b>Add All Layers</b> — every loaded raster layer not in the stack yet,
 each row with its own layer extent. Layers that look like imagery are skipped
 (add those one by one with <b>Add Layer</b>); map services (XYZ, WMS) get no

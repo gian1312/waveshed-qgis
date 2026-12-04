@@ -56,6 +56,8 @@ def _build_with_fake_widgets(module, tab_cls, builder: str, noop=()):
              and n not in ("QgsSettings", "QThread")]
     patches = [mock.patch.object(module, n, mock.MagicMock()) for n in names]
     patches.append(mock.patch.object(module, "QLineEdit", _LineEdit))
+    # The searchable DEM combo and "◎ Selected" (gui/layer_picker.py).
+    patches.append(mock.patch.object(module, "layer_picker", mock.MagicMock()))
     tab = tab_cls.__new__(tab_cls)
     for name in noop:  # helpers that read mocked combos back as numbers
         setattr(tab, name, lambda *a, **kw: None)

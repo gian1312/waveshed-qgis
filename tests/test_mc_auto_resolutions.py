@@ -432,12 +432,18 @@ class TheBuiltTab(unittest.TestCase):
 
         names = ("QVBoxLayout", "QHBoxLayout", "QGroupBox", "QLabel",
                  "QPushButton", "QTableWidget", "QComboBox", "QLineEdit",
-                 "QProgressBar", "QPlainTextEdit", "QgsMapLayerComboBox")
+                 "QProgressBar", "QPlainTextEdit")
         patches = [mock.patch.object(mct, n, side_effect=factory(n))
                    for n in names]
         patches += [mock.patch.object(mct, "QCheckBox",
                                       side_effect=make_check),
                     mock.patch.object(mct, "Qt", mock.MagicMock()),
+                    # The searchable Add Layer combo + "◎ Selected".
+                    mock.patch.object(mct, "layer_picker", mock.Mock(
+                        LayerPickerMapCombo=mock.Mock(
+                            side_effect=factory("QgsMapLayerComboBox")),
+                        make_selected_button=mock.Mock(
+                            side_effect=lambda *_a: mock.MagicMock()))),
                     mock.patch.object(mct, "QTimer",
                                       side_effect=lambda *_a:
                                       mock.MagicMock())]

@@ -520,7 +520,7 @@ class Wiring(unittest.TestCase):
 
     def test_boxes_and_buttons_reach_the_estimate(self):
         tab = mct.MapConverterTab.__new__(mct.MapConverterTab)
-        for name in ("_btn_add_layer", "_btn_add_all_layers",
+        for name in ("_btn_add_layer", "_btn_add_selected", "_btn_add_all_layers",
                      "_btn_extent_all", "_table", "_btn_add_folder",
                      "_btn_add_buildings", "_btn_download_buildings",
                      "_btn_up", "_btn_down", "_btn_remove",

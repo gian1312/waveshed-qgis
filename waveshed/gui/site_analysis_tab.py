@@ -121,6 +121,7 @@ from ..core.terrain_adapter import (
 from ..core import abt_index
 from ..core import range_profile as rp
 from ..core import terrain_index
+from . import layer_picker
 from . import terrain_dirs
 from . import terrain_folder_scan
 from .engine_notices import setup_title, show_run_error
@@ -1137,12 +1138,16 @@ class SiteAnalysisTab(QWidget):
 
         # DEM Layer, with "Folder…" to pick a local terrain folder.
         dem_row = QHBoxLayout()
-        self.combo_dem = QComboBox()
+        # Searchable popup (layer tree + filter); the combo itself is unchanged.
+        self.combo_dem = layer_picker.LayerPickerCombo()
         self.combo_dem.currentIndexChanged.connect(self._on_dem_changed)
+        self.combo_dem.set_refresh(lambda: self._populate_raster_layers())
         dem_row.addWidget(self.combo_dem, stretch=1)
         self.btn_dem_folder = QPushButton(terrain_dirs.FOLDER_BUTTON_TEXT)
         self.btn_dem_folder.setToolTip(terrain_dirs.FOLDER_BUTTON_TOOLTIP)
         dem_row.addWidget(self.btn_dem_folder)
+        self.btn_dem_selected = layer_picker.make_selected_button()
+        dem_row.addWidget(self.btn_dem_selected)
         layout.addRow("DEM Layer:", dem_row)
 
         # Source info (read-only)
@@ -1296,6 +1301,7 @@ class SiteAnalysisTab(QWidget):
         self.btn_remove_alt.clicked.connect(self._on_remove_altitude)
         self.btn_browse_dir.clicked.connect(self._on_browse_dir)
         self.btn_dem_folder.clicked.connect(self._on_pick_terrain_dir)
+        self.btn_dem_selected.clicked.connect(self._on_use_selected_layer)
         self.btn_run.clicked.connect(self._on_run)
         self.btn_stop.clicked.connect(self._on_stop)
 
@@ -1322,7 +1328,10 @@ class SiteAnalysisTab(QWidget):
     def _populate_raster_layers(self, select_dir: str = "") -> None:
         """Fill the DEM combo: the local terrain folders (Settings → Local
         terrain dir, then the folders picked with "Folder…" —
-        ``terrain_dirs.combo_folders``), then the project's raster layers.
+        ``terrain_dirs.combo_folders``), then the project's raster layers in
+        layer-tree order (a repeated name is shown with its group path —
+        ``layer_picker.layer_entries``); the searchable popup gets the same
+        entries.
 
         Preserves the current selection across refills so a live update (a
         layer added or removed in the project) does not reset the user's
@@ -1335,14 +1344,18 @@ class SiteAnalysisTab(QWidget):
         self._dem_layers: list = []  # QgsRasterLayer or str (path)
 
         terrain_dirs.add_folder_entries(self.combo_dem, self._dem_layers)
+        picker = layer_picker.folder_entries(
+            self._dem_layers, terrain_dirs.entry_label)
 
-        for layer in QgsProject.instance().mapLayers().values():
-            # Skip our own result rasters (coverage/P2P) — they are never valid
-            # DEM inputs and only clutter the picker. Terrain we generated is
-            # kept (it IS elevation data).
-            if isinstance(layer, QgsRasterLayer) and not hide_from_dem_picker(layer):
-                self.combo_dem.addItem(layer.name())
-                self._dem_layers.append(layer)
+        # Skip our own result rasters (coverage/P2P) — they are never valid
+        # DEM inputs and only clutter the picker. Terrain we generated is
+        # kept (it IS elevation data).
+        for entry in layer_picker.layer_entries(
+                QgsProject.instance(), self._dem_layer_eligible):
+            self.combo_dem.addItem(entry.label)
+            self._dem_layers.append(entry.layer)
+            picker.append(entry)
+        layer_picker.set_picker_entries(self.combo_dem, picker)
 
         # Select the folder just picked, else restore the previous selection
         # if it still exists.
@@ -1356,6 +1369,19 @@ class SiteAnalysisTab(QWidget):
                     break
         self.combo_dem.blockSignals(False)
         self._on_dem_changed()
+
+    @staticmethod
+    def _dem_layer_eligible(layer) -> bool:
+        return isinstance(layer, QgsRasterLayer) and not hide_from_dem_picker(layer)
+
+    def _on_use_selected_layer(self) -> None:
+        """"◎ Selected": take the layer selected in the QGIS Layers panel,
+        or say why it cannot be the DEM."""
+        problem = layer_picker.use_selected_dem(
+            self.iface, self.combo_dem, lambda: self._dem_layers,
+            self._populate_raster_layers, QgsRasterLayer, hide_from_dem_picker)
+        if problem:
+            layer_picker.notify(self.iface, self.btn_dem_selected, problem)
 
     def _on_project_layers_changed(self, *args) -> None:
         """Repopulate the DEM combo when project layers are added/removed."""
