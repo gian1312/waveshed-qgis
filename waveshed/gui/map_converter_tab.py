@@ -24,7 +24,6 @@ from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from qgis.PyQt.QtCore import QThread, QTimer, pyqtSignal, Qt
-from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -57,7 +56,6 @@ from qgis.core import (
     QgsCoordinateTransform,
     QgsMapLayerProxyModel,
     QgsMessageLog,
-    QgsPointXY,
     QgsProject,
     QgsRasterLayer,
     QgsRectangle,
@@ -65,7 +63,7 @@ from qgis.core import (
     QgsVectorLayer,
     QgsWkbTypes,
 )
-from qgis.gui import QgsMapLayerComboBox, QgsRubberBand
+from qgis.gui import QgsMapLayerComboBox
 
 from ..core import (openfreemap, osm_buildings, output_estimate,
                     hashes, process_memory, run_progress, terrain_adapter,
@@ -5214,118 +5212,27 @@ class _MapConverterWorker(QThread):
 # ---------------------------------------------------------------------------
 
 class _RectangleDrawTool:
-    """Two-click rectangle on the map canvas with live rubber band preview.
+    """Two-click extent drawn on the canvas, as a map-tools pick session.
 
-    Click once to set the first corner, move the mouse to see the
-    rectangle, click again to confirm.  Right-click or Escape cancels.
+    Thin owner of :class:`map_tools.RectangleCaptureTool` (rubber-band
+    preview, snapping, Esc / right-click cancel) and its
+    :class:`map_tools.PickSession` (dialog minimize/restore, message bar,
+    pause while the user navigates with another map tool).
     """
 
-    def __init__(self, iface, callback):
-        from qgis.gui import QgsMapToolEmitPoint
-        self._iface = iface
-        self._callback = callback
-        self._canvas = iface.mapCanvas()
-        self._prev_tool = self._canvas.mapTool()
-        self._first_point_canvas = None   # in canvas CRS (for rubber band)
-        self._first_point_wgs84 = None    # in WGS84 (for callback)
-
-        # Rubber band — visible orange rectangle.
-        self._rb = QgsRubberBand(self._canvas, QgsWkbTypes.GeometryType.PolygonGeometry)
-        self._rb.setColor(QColor(255, 120, 0, 100))
-        self._rb.setWidth(2)
-        self._rb.setLineStyle(Qt.PenStyle.DashLine)
-
-        # We subclass QgsMapToolEmitPoint inline by monkey-patching
-        # canvasMoveEvent and canvasReleaseEvent.
-        self._tool = QgsMapToolEmitPoint(self._canvas)
-        self._tool.setCursor(Qt.CursorShape.CrossCursor)
-        self._tool.canvasReleaseEvent = self._on_release
-        self._tool.canvasMoveEvent = self._on_move
-        self._tool.keyPressEvent = self._on_key
-        self._canvas.setMapTool(self._tool)
-
-    # -- Coordinate helpers ------------------------------------------------
-
-    def _to_wgs84(self, canvas_point):
-        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
-        map_crs = self._canvas.mapSettings().destinationCrs()
-        if map_crs != wgs84:
-            xform = QgsCoordinateTransform(
-                map_crs, wgs84, QgsProject.instance()
-            )
-            return xform.transform(canvas_point)
-        return canvas_point
-
-    # -- Events ------------------------------------------------------------
-
-    def _on_release(self, event):
-        if event.button() == Qt.MouseButton.RightButton:
-            self._cancel()
-            return
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-
-        point = self._tool.toMapCoordinates(event.pos())
-
-        if self._first_point_canvas is None:
-            # First click — record start corner.
-            self._first_point_canvas = point
-            self._first_point_wgs84 = self._to_wgs84(point)
-        else:
-            # Second click — finalize rectangle.
-            pt2 = self._to_wgs84(point)
-            s = min(self._first_point_wgs84.y(), pt2.y())
-            n = max(self._first_point_wgs84.y(), pt2.y())
-            w = min(self._first_point_wgs84.x(), pt2.x())
-            e = max(self._first_point_wgs84.x(), pt2.x())
-            # Clear the preview once the rectangle is committed — the extent
-            # now lives in the layer entry and is shown there, so leaving the
-            # band on the canvas only accumulates stale outlines across draws.
-            self._rb.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
-            self._restore()
-            self._callback(s, n, w, e)
-
-    def _on_move(self, event):
-        """Update rubber band as mouse moves after first click."""
-        if self._first_point_canvas is None:
-            return
-        current = self._tool.toMapCoordinates(event.pos())
-        self._draw_rect(self._first_point_canvas, current)
-
-    def _on_key(self, event):
-        if event.key() == Qt.Key.Key_Escape:
-            self._cancel()
-
-    # -- Rubber band -------------------------------------------------------
-
-    def _draw_rect(self, p1, p2):
-        """Draw a rectangle from two opposite corners (canvas CRS)."""
-        self._rb.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
-        self._rb.addPoint(QgsPointXY(p1.x(), p1.y()), False)
-        self._rb.addPoint(QgsPointXY(p2.x(), p1.y()), False)
-        self._rb.addPoint(QgsPointXY(p2.x(), p2.y()), False)
-        self._rb.addPoint(QgsPointXY(p1.x(), p2.y()), False)
-        self._rb.addPoint(QgsPointXY(p1.x(), p1.y()), True)  # close + update
-
-    # -- Cleanup -----------------------------------------------------------
-
-    def _cancel(self):
-        self._rb.reset()
-        self._restore()
-
-    def _restore(self):
-        if self._prev_tool:
-            self._canvas.setMapTool(self._prev_tool)
-        else:
-            self._canvas.unsetMapTool(self._tool)
+    def __init__(self, iface, callback, dialog=None):
+        from .map_tools import RectangleCaptureTool, start_pick_session
+        self._tool = RectangleCaptureTool(iface.mapCanvas())
+        self._session = start_pick_session(
+            iface, self._tool, callback, dialog=dialog,
+            target="the extent's two opposite corners")
 
     def cleanup(self):
-        """Remove rubber band from canvas."""
-        if self._rb:
-            with contextlib.suppress(Exception):
-                self._rb.reset()
-                self._canvas.scene().removeItem(self._rb)
-            self._rb = None
+        """End the pick (dialog closing) and remove the rubber band."""
+        with contextlib.suppress(Exception):  # the canvas may be gone
+            self._session.end(restore_dialog=False)
+        with contextlib.suppress(Exception):  # the canvas may be gone
+            self._tool.remove_band()
 
 
 # ===========================================================================
@@ -6266,10 +6173,13 @@ class MapConverterTab(QWidget):
                                     "Select a layer row first.")
             return
         self._drawing_for_layer = rows
-        parent = self._dialog
-        if hasattr(parent, "showMinimized"):
-            parent.showMinimized()
-        self._rect_tool = _RectangleDrawTool(self.iface, self._on_extent_drawn)
+        if self._rect_tool:
+            self._rect_tool.cleanup()   # an earlier draw's band
+        # The pick session minimizes the dialog and restores it when the
+        # draw ends (second click, Esc, Cancel) — not while the user only
+        # navigates with another map tool (see map_tools).
+        self._rect_tool = _RectangleDrawTool(
+            self.iface, self._on_extent_drawn, dialog=self._dialog)
 
     def _on_extent_drawn(self, s, n, w, e):
         rows = self._drawing_for_layer
@@ -6279,11 +6189,6 @@ class MapConverterTab(QWidget):
             self._set_extent_rows(
                 {"south": s, "north": n, "west": w, "east": e}, rows, "drawn")
         self._drawing_for_layer = None
-        parent = self._dialog
-        if hasattr(parent, "showNormal"):
-            parent.showNormal()
-            parent.raise_()
-            parent.activateWindow()
 
     def _choose_project_layer_for_extent(self, preferred=None,
                                          whole_folder: bool = False):

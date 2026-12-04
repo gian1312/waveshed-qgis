@@ -120,6 +120,7 @@ class _MockQWidget:
     def showMinimized(self): pass
     def showNormal(self): pass
     def isVisible(self): return False
+    def isMinimized(self): return False
 
 
 class _MockQDialog(_MockQWidget):
@@ -286,7 +287,38 @@ for _param_name in (
 # GUI classes
 _gui.QgsMapLayerComboBox = type("MLCB", (), {"__init__": lambda self, *a, **kw: None})
 _gui.QgsRubberBand = type("RB", (), {"__init__": lambda self, *a, **kw: None, "reset": lambda self, *a: None, "addPoint": lambda self, *a: None, "setColor": lambda self, *a: None, "setWidth": lambda self, *a: None})
-_gui.QgsMapToolEmitPoint = type("MTEP", (), {"__init__": lambda self, *a: None})
+
+
+class _MockMapTool:
+    """QgsMapToolEmitPoint stand-in: QgsMapTool's ``deactivated`` signal and
+    the default ``deactivate()`` that emits it, as a canvas calls on the old
+    tool when another one is set (``gui/map_tools`` pick sessions)."""
+
+    deactivated = _MockSignalDescriptor()
+    activated = _MockSignalDescriptor()
+
+    def __init__(self, *a):
+        pass
+
+    def setCursor(self, *a):
+        pass
+
+    def toMapCoordinates(self, pos):
+        return pos
+
+    def activate(self):
+        self.activated.emit()
+
+    def deactivate(self):
+        self.deactivated.emit()
+
+
+_gui.QgsMapToolEmitPoint = _MockMapTool
+_gui.QgsSnapIndicator = type("QgsSnapIndicator", (), {
+    "__init__": lambda self, *a: None,
+    "setMatch": lambda self, *a: None,
+    "setVisible": lambda self, *a: None,
+})
 
 # Qt Core — scoped exactly as PyQt6 spells them (see section 2b).
 _qtcore.Qt = type("Qt", (), {
@@ -309,6 +341,11 @@ _qtcore.Qt = type("Qt", (), {
     "ItemFlag": _enum_scope(
         "ItemFlag", ItemIsEditable=2, ItemIsEnabled=32, ItemIsUserCheckable=16,
     ),
+    "GestureState": _enum_scope(
+        "GestureState", NoGesture=0, GestureStarted=1, GestureUpdated=2,
+        GestureFinished=3, GestureCanceled=4,
+    ),
+    "GestureType": _enum_scope("GestureType", PinchGesture=4),
     "Key": _enum_scope("Key", Key_Escape=0x01000000),
     "MouseButton": _enum_scope("MouseButton", LeftButton=1, RightButton=2),
     "Orientation": _enum_scope("Orientation", Horizontal=1, Vertical=2),

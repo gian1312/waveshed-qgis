@@ -119,6 +119,9 @@ class AetherPlugin:
         show_altitude_explorer(self.iface)
 
     def unload(self):
+        with contextlib.suppress(Exception):  # a pick left pending
+            from .gui.map_tools import end_active_pick_session
+            end_active_pick_session()
         if self._engine_notices is not None:
             self._engine_notices.stop()
             self._engine_notices = None
@@ -143,7 +146,16 @@ class AetherPlugin:
         """Show the main window. Each time it opens (not when it is only
         raised) and *check_setup*: a dialog naming a missing engine / API key
         — skipped when the caller is already taking the user to Settings."""
+        # Reopening the window ends a pending or paused map pick (its
+        # message-bar item, our map tool if still active).
+        with contextlib.suppress(Exception):  # never block opening the window
+            from .gui.map_tools import end_active_pick_session
+            end_active_pick_session()
         if self._is_dialog_alive() and self._main_dialog.isVisible():
+            # isVisible() is True for a minimized window too (a pick
+            # minimizes it), so un-minimize before raising.
+            if self._main_dialog.isMinimized():
+                self._main_dialog.showNormal()
             self._main_dialog.raise_()
             self._main_dialog.activateWindow()
             return

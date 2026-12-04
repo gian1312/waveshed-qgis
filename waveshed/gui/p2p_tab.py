@@ -1743,24 +1743,21 @@ class P2PTab(QWidget):
         else:
             callback = self._on_point_picked_b
 
-        # activate_point_capture returns the tool; we must keep a reference.
-        self._pick_tool = activate_point_capture(self.iface, callback)
-
-        # Minimize the parent dialog so the user can see the map.
-        parent = self._parent_dialog
-        if hasattr(parent, "showMinimized"):
-            parent.showMinimized()
+        # The pick session minimizes the dialog and restores it when the
+        # pick ends (capture, Esc, Cancel) — never while the user only
+        # switched to another map tool to navigate (see map_tools).
+        self._pick_tool = activate_point_capture(
+            self.iface, callback, dialog=self._parent_dialog,
+            target="site A" if target == "a" else "site B")
 
     def _on_point_picked_a(self, lat: float, lon: float) -> None:
         self.spin_a_lat.setValue(lat)
         self.spin_a_lon.setValue(lon)
-        self._restore_after_pick()
         self._announce_pick()
 
     def _on_point_picked_b(self, lat: float, lon: float) -> None:
         self.spin_b_lat.setValue(lat)
         self.spin_b_lon.setValue(lon)
-        self._restore_after_pick()
         self._announce_pick()
 
     def _announce_pick(self) -> None:
@@ -1783,14 +1780,6 @@ class P2PTab(QWidget):
             spin.setValue(0.0)
             spin.blockSignals(blocked)
         self._reset_rubber_bands()
-
-    def _restore_after_pick(self) -> None:
-        """Restore the parent dialog after a map pick."""
-        parent = self._parent_dialog
-        if hasattr(parent, "showNormal"):
-            parent.showNormal()
-        if hasattr(parent, "activateWindow"):
-            parent.activateWindow()
 
     # ------------------------------------------------------------------
     # Slot: Browse output directory

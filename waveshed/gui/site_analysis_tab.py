@@ -1708,14 +1708,14 @@ class SiteAnalysisTab(QWidget):
             if callable(notify):
                 notify(self)
 
-        # Keep a reference to prevent garbage collection.
-        tool = activate_point_capture(self.iface, _callback)
-        self._pick_tools.append(tool)
-
-        # Minimize the parent dialog so the user can interact with the map.
-        parent_window = self._dialog
-        if hasattr(parent_window, "showMinimized"):
-            parent_window.showMinimized()
+        # The pick session minimizes the dialog and restores it when the
+        # pick ends (capture, Esc, Cancel) — never while the user only
+        # switched to another map tool to navigate (see map_tools).
+        tool = activate_point_capture(
+            self.iface, _callback, dialog=self._dialog,
+            target=f"site {row + 1}")
+        # Only the latest tool can still be in use; an older one is ended.
+        self._pick_tools[:] = [tool]
 
     def clear_sites(self) -> None:
         """Zero every site location.
@@ -1751,13 +1751,6 @@ class SiteAnalysisTab(QWidget):
             spin_lon.blockSignals(True)
             spin_lon.setValue(lon)
             spin_lon.blockSignals(False)
-
-        # Restore the parent dialog.
-        parent_window = self._dialog
-        if hasattr(parent_window, "showNormal"):
-            parent_window.showNormal()
-        if hasattr(parent_window, "activateWindow"):
-            parent_window.activateWindow()
 
     # ==================================================================
     # Altitudes table management
