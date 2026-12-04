@@ -1416,7 +1416,12 @@ resolutions do not match.</li>
 altitude (the 50 m / 100 m "reach" lines) for each selected layer, into a
 GeoPackage with an <code>alt_m</code> attribute, loaded under
 <b>Waveshed &rarr; Contours</b>. You choose the interval; very large rasters
-are averaged down to a pixel budget before tracing, which is reported.</li>
+are averaged down to a pixel budget before tracing, which is reported.
+A switch in the same dialog draws <b>Filled bands</b> instead of
+<b>Lines</b> &mdash; the ground between two levels filled in one
+semi-transparent colour per step (<code>alt_min_m</code> /
+<code>alt_max_m</code>, legend "a&ndash;b m"), never over no-data &mdash; and
+the dialog remembers the last interval and choice.</li>
 </ul>
 <p>Both tools run in the background and can be cancelled; a cancelled run
 leaves no partial output.</p>

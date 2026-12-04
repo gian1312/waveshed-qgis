@@ -38,7 +38,7 @@ import tempfile
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from qgis.core import Qgis, QgsMessageLog, QgsProject, QgsRasterLayer
+from qgis.core import Qgis, QgsMessageLog, QgsProject, QgsRasterLayer, QgsSettings
 from qgis.gui import QgsColorButton, QgsDockWidget, QgsMapLayerComboBox
 from qgis.PyQt.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QIcon, QPixmap
@@ -51,7 +51,6 @@ from qgis.PyQt.QtWidgets import (
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -519,6 +518,109 @@ class _AmslWorker(QThread):
         self.finished_all.emit(built, skipped)
 
 
+#: QgsSettings keys of the contour dialog — the last interval and output kind.
+CONTOUR_INTERVAL_KEY = "waveshed/altitude_explorer/contour_interval_m"
+CONTOUR_OUTPUT_KEY = "waveshed/altitude_explorer/contour_output"
+CONTOUR_OUTPUT_LINES = "lines"
+CONTOUR_OUTPUT_BANDS = "bands"
+#: Interval spin box range and default (metres) — the old input dialog's.
+CONTOUR_INTERVAL_MIN = 1
+CONTOUR_INTERVAL_MAX = 10000
+CONTOUR_INTERVAL_DEFAULT = 25
+
+
+def saved_contour_options() -> Tuple[int, bool]:
+    """``(interval_m, polygons)`` last chosen in the contour dialog; the
+    defaults (25 m, lines) when nothing usable is stored."""
+    settings = QgsSettings()
+    try:
+        interval = int(settings.value(
+            CONTOUR_INTERVAL_KEY, CONTOUR_INTERVAL_DEFAULT,
+        ))
+    except (TypeError, ValueError):
+        interval = CONTOUR_INTERVAL_DEFAULT
+    if not CONTOUR_INTERVAL_MIN <= interval <= CONTOUR_INTERVAL_MAX:
+        interval = CONTOUR_INTERVAL_DEFAULT
+    kind = str(settings.value(CONTOUR_OUTPUT_KEY, CONTOUR_OUTPUT_LINES) or "")
+    return interval, kind == CONTOUR_OUTPUT_BANDS
+
+
+def save_contour_options(interval_m: int, polygons: bool) -> None:
+    """Remember the contour dialog's choice for the next time it opens."""
+    settings = QgsSettings()
+    settings.setValue(CONTOUR_INTERVAL_KEY, int(interval_m))
+    settings.setValue(
+        CONTOUR_OUTPUT_KEY,
+        CONTOUR_OUTPUT_BANDS if polygons else CONTOUR_OUTPUT_LINES,
+    )
+
+
+class _ContourOptionsDialog(QDialog):
+    """Interval + output kind for the iso-altitude tool: lines at each level,
+    or the steps between them filled."""
+
+    def __init__(self, parent, reference: str, interval_m: int,
+                 polygons: bool) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Iso-altitude contours")
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(QLabel(
+            f"Contour interval (metres {reference_phrase(reference)}):"
+        ))
+        self.spin_interval = QSpinBox()
+        self.spin_interval.setRange(CONTOUR_INTERVAL_MIN, CONTOUR_INTERVAL_MAX)
+        self.spin_interval.setSingleStep(1)
+        self.spin_interval.setValue(int(interval_m))
+        layout.addWidget(self.spin_interval)
+
+        layout.addWidget(QLabel("Draw as:"))
+        row = QHBoxLayout()
+        self.radio_lines = QRadioButton("Lines")
+        self.radio_lines.setToolTip(
+            "One labelled line at every interval — the reach lines."
+        )
+        self.radio_bands = QRadioButton("Filled bands")
+        self.radio_bands.setToolTip(
+            "The ground between two lines filled, one colour per interval "
+            "step; the legend names each step's range."
+        )
+        self._kind_group = QButtonGroup(self)
+        self._kind_group.addButton(self.radio_lines)
+        self._kind_group.addButton(self.radio_bands)
+        (self.radio_bands if polygons else self.radio_lines).setChecked(True)
+        row.addWidget(self.radio_lines)
+        row.addWidget(self.radio_bands)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel,
+            Qt.Orientation.Horizontal,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def choice(self) -> Tuple[int, bool]:
+        """``(interval_m, polygons)`` as set in the dialog."""
+        return int(self.spin_interval.value()), bool(self.radio_bands.isChecked())
+
+
+def _ask_contour_options(parent, reference: str) -> Optional[Tuple[int, bool]]:
+    """Ask interval and output kind, preset to the last choice (remembered on
+    OK only); None on Cancel."""
+    interval_m, polygons = saved_contour_options()
+    dialog = _ContourOptionsDialog(parent, reference, interval_m, polygons)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    interval_m, polygons = dialog.choice()
+    save_contour_options(interval_m, polygons)
+    return interval_m, polygons
+
+
 class _ContourWorker(QThread):
     """Generate iso-altitude contours off the GUI thread.
 
@@ -535,20 +637,23 @@ class _ContourWorker(QThread):
     #: (one-based index, 0.0–1.0) — progress tracing the layer at that index.
     layer_progress = pyqtSignal(int, float)
     #: (out_gpkg, display name, levels_m, decimated) — a layer finished; load it
-    #: on the main thread.
+    #: on the main thread. Bands or lines: the worker's ``polygons``.
     layer_done = pyqtSignal(str, str, list, bool)
     #: (layer name, error message) — a layer failed.
     layer_failed = pyqtSignal(str, str)
     #: (layers_made,) — the whole batch finished (or was cancelled).
     finished_all = pyqtSignal(int)
 
-    def __init__(self, inputs, interval_m, out_dir, stamp, parent=None):
+    def __init__(self, inputs, interval_m, out_dir, stamp, parent=None,
+                 polygons=False):
         super().__init__(parent)
         self._inputs = list(inputs)
         self._interval_m = interval_m
         self._out_dir = out_dir
         self._stamp = stamp
         self._canceled = False
+        #: Filled bands instead of lines.
+        self.polygons = bool(polygons)
 
     def cancel(self) -> None:
         self._canceled = True
@@ -562,8 +667,11 @@ class _ContourWorker(QThread):
             if self._canceled:
                 break
             self.started_layer.emit(i + 1, name)
+            # Own file prefix per kind, so lines and bands of one layer can
+            # sit side by side in the output folder.
+            prefix = "bands" if self.polygons else "contours"
             out_gpkg = os.path.join(
-                self._out_dir, f"contours_{i + 1}_{self._stamp}.gpkg",
+                self._out_dir, f"{prefix}_{i + 1}_{self._stamp}.gpkg",
             )
             try:
                 result = raster_tools.generate_contours(
@@ -572,6 +680,7 @@ class _ContourWorker(QThread):
                     on_progress=lambda frac, at=i + 1: (
                         self.layer_progress.emit(at, frac)
                     ),
+                    polygons=self.polygons,
                 )
             except raster_tools.ContourCanceled:
                 break  # Cancel now lands mid-raster, not only between layers.
@@ -675,6 +784,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         self._contour_made = 0
         self._contour_total = 0
         self._contour_interval_m = 0
+        self._contour_polygons = False
         self._contour_canceled = False
         self._contour_ticking = False
 
@@ -1999,13 +2109,10 @@ class AltitudeExplorerDock(QgsDockWidget):
         if inputs is None:
             return  # a layer was not a file; already reported
 
-        interval_m, ok = QInputDialog.getInt(
-            self, "Iso-altitude contours",
-            f"Contour interval (metres {reference_phrase(self._reference)}):",
-            25, 1, 10000, 1,
-        )
-        if not ok:
+        choice = _ask_contour_options(self, self._reference)
+        if choice is None:
             return
+        interval_m, polygons = choice
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_dir = self._tools_output_dir()
@@ -2016,6 +2123,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         self._contour_made = 0
         self._contour_total = len(inputs)
         self._contour_interval_m = interval_m
+        self._contour_polygons = polygons
         self._contour_canceled = False
 
         # The heavy generation runs in a worker thread; this dialog keeps QGIS
@@ -2032,7 +2140,9 @@ class AltitudeExplorerDock(QgsDockWidget):
         progress.setValue(0)
         self._contour_progress = progress
 
-        worker = _ContourWorker(inputs, interval_m, out_dir, stamp, self)
+        worker = _ContourWorker(
+            inputs, interval_m, out_dir, stamp, self, polygons=polygons,
+        )
         self._contour_worker = worker
         worker.started_layer.connect(self._on_contour_started)
         worker.layer_progress.connect(self._on_contour_progress)
@@ -2073,10 +2183,12 @@ class AltitudeExplorerDock(QgsDockWidget):
     ) -> None:
         # QGIS layer construction must happen on the main thread — hence here,
         # not in the worker.
+        polygons = self._contour_polygons
+        kind = "Bands" if polygons else "Contours"
         try:
             layer = load_contour_result(
-                out_gpkg, f"Contours — {name} ({self._contour_interval_m} m)",
-                levels_m=levels_m,
+                out_gpkg, f"{kind} — {name} ({self._contour_interval_m} m)",
+                levels_m=levels_m, polygons=polygons,
             )
             add_layer_to_project(layer, GROUP_CONTOURS)
             self._contour_made += 1
@@ -2117,7 +2229,8 @@ class AltitudeExplorerDock(QgsDockWidget):
             )
         if self._contour_made:
             self.refresh_layers()
-            message = f"Generated contours for {self._contour_made} layer(s)."
+            what = "filled bands" if self._contour_polygons else "contours"
+            message = f"Generated {what} for {self._contour_made} layer(s)."
             if self._contour_decimated:
                 message += (
                     f" {len(self._contour_decimated)} were traced at reduced "

@@ -8,6 +8,7 @@ that produced the result.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import threading
@@ -608,28 +609,60 @@ _LABEL_ALWAYS_MAX_FEATURES = 5000
 _LABEL_MIN_SCALE = 150000
 
 
+#: GeoPackage layer names written by ``raster_tools.generate_contours`` (kept
+#: literal here: result_loader must import without GDAL).
+_CONTOURS_LAYER = "contours"
+_BANDS_LAYER = "bands"
+
+
+def _contour_gpkg_layer(gpkg_path: str) -> str:
+    """The contour layer a GeoPackage holds: ``bands`` (filled) or ``contours``
+    (lines). Read with OGR — cheap, and no invalid QGIS layer gets made to
+    find out; without GDAL, or with neither layer present, ``contours``."""
+    with contextlib.suppress(Exception):  # unreadable here -> the old default
+        from osgeo import ogr
+        ds = ogr.Open(gpkg_path)
+        if ds is not None:
+            names = {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())}
+            ds = None
+            if _BANDS_LAYER in names and _CONTOURS_LAYER not in names:
+                return _BANDS_LAYER
+    return _CONTOURS_LAYER
+
+
 def load_contour_result(
     gpkg_path: str,
     display_name: str = "Iso-altitude contours",
     levels_m: Optional[list] = None,
+    polygons: Optional[bool] = None,
 ) -> QgsVectorLayer:
     """Load an iso-altitude contour GeoPackage with graduated colours + labels.
 
     Lines are coloured by required altitude and labelled in metres so the map
-    reads "fly above N m to clear this ridge" at a glance.
+    reads "fly above N m to clear this ridge" at a glance. Filled bands (the
+    ``bands`` layer) get a semi-transparent graduated fill per step instead,
+    legend labels ``a–b m``, no map labels.
 
-    *levels_m* is the level list :func:`raster_tools.generate_contours` reports;
-    passing it lets the legend be built without reading the features.
+    *levels_m* is the level list :func:`raster_tools.generate_contours` reports
+    (for bands: every band edge); passing it lets the legend be built without
+    reading the features. *polygons* says which kind the file holds; None
+    reads it from the GeoPackage's layer name.
     """
     if not os.path.isfile(gpkg_path):
         raise ValueError(f"Contour file not found: {gpkg_path}")
 
-    uri = f"{gpkg_path}|layername=contours"
+    if polygons is None:
+        polygons = _contour_gpkg_layer(gpkg_path) == _BANDS_LAYER
+    layer_name = _BANDS_LAYER if polygons else _CONTOURS_LAYER
+    uri = f"{gpkg_path}|layername={layer_name}"
     layer = QgsVectorLayer(uri, display_name, "ogr")
     if not layer.isValid():
         raise ValueError(f"Failed to load contour layer from {gpkg_path}")
 
-    _style_contours(layer, levels_m)
+    if polygons:
+        _style_bands(layer, levels_m)
+    else:
+        _style_contours(layer, levels_m)
     return layer
 
 
@@ -693,7 +726,8 @@ def _contour_levels_from_layer(layer: QgsVectorLayer) -> list:
     return [lo + i * step for i in range(_MAX_CONTOUR_CLASSES + 1)]
 
 
-def _contour_classes(levels: list) -> list:
+def _contour_classes(levels: list, band_width: Optional[float] = None,
+                     top_m: Optional[float] = None) -> list:
     """Group ascending *levels* (metres AGL) into at most
     :data:`_MAX_CONTOUR_CLASSES` legend classes.
 
@@ -701,8 +735,18 @@ def _contour_classes(levels: list) -> list:
     types so the bound arithmetic stays unit-testable — it decides whether a
     contour is drawn at all, since a value matching no class renders as nothing
     rather than falling back to a default colour.
+
+    *band_width* (filled bands): *levels* are the bands' LOWER bounds and each
+    band spans ``band_width`` metres, so a class is labelled by the ground it
+    covers, ``a–b m`` from its first band's bottom to its last band's top, and
+    coloured at that range's middle. The class bounds are the same as for
+    lines — they match the lower bounds the renderer classifies on.
+    *top_m* overrides the colour ramp's top.
     """
-    top_m = levels[-1] if levels[-1] > 0 else _ma.DEFAULT_RAMP_MAX_M
+    if top_m is None:
+        top_m = levels[-1] + (band_width or 0.0)
+    if top_m <= 0:
+        top_m = _ma.DEFAULT_RAMP_MAX_M
     n_classes = min(len(levels), _MAX_CONTOUR_CLASSES)
 
     chunks = []
@@ -726,9 +770,14 @@ def _contour_classes(levels: list) -> list:
         # boundary resolves to the lower class, which is what its label says.
         lower = chunk[0] - spacing / 2.0 if i == 0 else chunks[i - 1][-1]
         upper = chunk[-1] + spacing / 2.0 if i == len(chunks) - 1 else chunk[-1]
-        label = (f"{chunk[0]:g} m" if len(chunk) == 1
-                 else f"{chunk[0]:g}–{chunk[-1]:g} m")
-        color = _ma.altitude_color((chunk[0] + chunk[-1]) / 2.0, top_m)
+        if band_width is not None:
+            top = chunk[-1] + band_width
+            label = f"{chunk[0]:g}–{top:g} m"
+            color = _ma.altitude_color((chunk[0] + top) / 2.0, top_m)
+        else:
+            label = (f"{chunk[0]:g} m" if len(chunk) == 1
+                     else f"{chunk[0]:g}–{chunk[-1]:g} m")
+            color = _ma.altitude_color((chunk[0] + chunk[-1]) / 2.0, top_m)
         classes.append((lower, upper, label, color))
     return classes
 
@@ -856,6 +905,81 @@ def _style_contours(layer: QgsVectorLayer, levels_m: Optional[list] = None) -> N
     # vector layer to GeometrySimplification at the map-to-pixel threshold, and
     # the renderer prefers the render context's method over the layer's anyway,
     # so setting it per layer would only restate the default.
+    layer.triggerRepaint()
+
+
+#: Fill opacity of a band (0–255): the map under the bands stays readable.
+_BAND_FILL_ALPHA = 140
+
+
+def _band_edges_from_layer(layer: QgsVectorLayer) -> list:
+    """Every band edge of a bands layer loaded without its generated levels:
+    the distinct lower bounds plus the highest upper bound."""
+    lo_idx = layer.fields().indexOf("alt_min_m")
+    hi_idx = layer.fields().indexOf("alt_max_m")
+    if lo_idx < 0 or hi_idx < 0:
+        return []
+    try:
+        lowers = sorted({float(v) for v in layer.uniqueValues(lo_idx)
+                         if v is not None})
+        top = float(layer.maximumValue(hi_idx))
+    except (TypeError, ValueError):
+        return []
+    if not lowers or not top > lowers[-1]:
+        return []
+    return lowers + [top]
+
+
+def _band_classes(edges: list) -> list:
+    """Legend classes for filled bands with *edges* (ascending metres, every
+    band edge, at least two): classified on ``alt_min_m``, labelled by range.
+    """
+    width = edges[1] - edges[0]
+    return _contour_classes(list(edges[:-1]), band_width=width, top_m=edges[-1])
+
+
+def _band_renderer(edges: list):
+    """Graduated semi-transparent fill on ``alt_min_m`` (see
+    :func:`_contour_renderer` for why the ranges are built by hand)."""
+    from qgis.core import (
+        QgsFillSymbol,
+        QgsGraduatedSymbolRenderer,
+        QgsRendererRange,
+    )
+
+    def _symbol(r, g, b):
+        symbol = QgsFillSymbol.createSimple({
+            "color": f"{r},{g},{b},{_BAND_FILL_ALPHA}",
+            "outline_color": f"{r},{g},{b},255",
+            "outline_width": "0.1",
+        })
+        return symbol
+
+    ranges = []
+    for lower, upper, label, (r, g, b) in _band_classes(edges):
+        # One symbol per range — QgsRendererRange takes ownership.
+        ranges.append(QgsRendererRange(lower, upper, _symbol(r, g, b), label))
+
+    top_m = edges[-1] if edges[-1] > 0 else _ma.DEFAULT_RAMP_MAX_M
+    renderer = QgsGraduatedSymbolRenderer("alt_min_m", ranges)
+    renderer.setSourceSymbol(_symbol(128, 128, 128))
+    renderer.setSourceColorRamp(_min_alt_color_ramp(top_m))
+    return renderer
+
+
+def _style_bands(layer: QgsVectorLayer, levels_m: Optional[list] = None) -> None:
+    """Graduated fill by band (``alt_min_m``); the legend names the ranges."""
+    edges = sorted({float(v) for v in (levels_m or [])})
+    if len(edges) < 2:
+        edges = _band_edges_from_layer(layer)
+    if len(edges) >= 2:
+        try:
+            layer.setRenderer(_band_renderer(edges))
+        except Exception:  # noqa: BLE001 — keep the default single-symbol style
+            QgsMessageLog.logMessage(
+                "Band colours could not be applied; using the default style",
+                TAG, Qgis.MessageLevel.Warning,
+            )
     layer.triggerRepaint()
 
 

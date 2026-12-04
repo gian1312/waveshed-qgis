@@ -552,16 +552,30 @@ class ContourCanceled(Exception):
 class ContourResult(NamedTuple):
     """What :func:`generate_contours` produced, for the GUI to style and report."""
 
-    #: The GeoPackage written (``<gpkg>|layername=contours`` to open it).
+    #: The GeoPackage written (``<gpkg>|layername=<layer_name>`` to open it).
     path: str
-    #: Contour levels actually drawn, in metres AGL, ascending.
+    #: Contour levels actually drawn, in metres AGL, ascending. Filled bands:
+    #: every band edge, bottom to top — band *k* is ``[levels_m[k],
+    #: levels_m[k + 1])``.
     levels_m: List[float]
-    #: Number of line features written.
+    #: Number of line (or band polygon) features written.
     feature_count: int
     #: Ground resolution the contours were traced at, in raster CRS units.
     resolution: float
     #: True when the raster was resampled down to meet ``max_pixels``.
     decimated: bool
+    #: True for filled bands (layer :data:`BANDS_LAYER`), False for lines
+    #: (layer :data:`CONTOURS_LAYER`).
+    polygons: bool = False
+
+    @property
+    def layer_name(self) -> str:
+        return BANDS_LAYER if self.polygons else CONTOURS_LAYER
+
+
+#: GeoPackage layer names of the two kinds — the loader tells them apart by it.
+CONTOURS_LAYER = "contours"
+BANDS_LAYER = "bands"
 
 
 #: Pixel budget for the contouring grid.  A MIN_ALT surface is jagged at pixel
@@ -624,13 +638,21 @@ def _nice_interval(value_m: float) -> float:
     return 10.0 * base
 
 
-def _contour_levels(band, interval_m: float, base_m: float):
+def _contour_levels(band, interval_m: float, base_m: float,
+                    bracket: bool = False):
     """Return ``(levels_raw, levels_m)`` — the levels that fall strictly inside
     the band's data range, in raw counts and in metres.
 
     Deriving these up front (rather than letting GDAL infer them) is what lets
     an unusable request be reported instead of run, and hands the caller the
     exact legend breaks so styling needs no pass over the output features.
+
+    *bracket* (filled bands): the same grid, extended by one level on each
+    side — the first at or below the lowest data value, the last strictly
+    above the highest — so every band is a closed ``[level, level + interval)``
+    step and no data falls outside the first or last level (see
+    :func:`generate_contours`). The cap and the "nothing to contour" rule
+    still judge the interior levels, so both kinds refuse the same requests.
     """
     try:
         lo_raw, hi_raw = band.ComputeRasterMinMax(False)
@@ -655,6 +677,12 @@ def _contour_levels(band, interval_m: float, base_m: float):
     if count <= 0:
         return [], []
 
+    if bracket:
+        # Unclamped low end: a value below 0 m (a sea-level twin) must still
+        # sit inside the first band, not under it.
+        first = int(math.floor((float(lo_raw) * MIN_ALT_STEP_M - base_m)
+                               / interval_m))
+        last = int(math.floor((hi_m - base_m) / interval_m)) + 1
     levels_m = [base_m + k * interval_m for k in range(first, last + 1)]
     return [m / MIN_ALT_STEP_M for m in levels_m], levels_m
 
@@ -667,14 +695,23 @@ def generate_contours(
     max_pixels: int = MAX_CONTOUR_PIXELS,
     should_cancel: Optional[Callable[[], bool]] = None,
     on_progress: Optional[Callable[[float], None]] = None,
+    polygons: bool = False,
 ) -> ContourResult:
-    """Generate iso-altitude contour lines from a MIN_ALT raster.
+    """Generate iso-altitude contour lines (or filled bands) from a MIN_ALT
+    raster.
 
     Lines are drawn every *interval_m* metres of required altitude.  The output
     GeoPackage layer carries an ``alt_m`` (Real) attribute for styling/labels.
 
     Parameters
     ----------
+    polygons:
+        Fill the steps between the levels instead (GDAL ``POLYGONIZE``):
+        layer ``bands`` of MultiPolygons, one feature per step, with
+        ``alt_min_m`` / ``alt_max_m`` (metres) and their raw counts
+        ``elev_min_raw`` / ``elev_max_raw``. Bands cover exactly the valid
+        pixels — never no-data — and every one lies inside
+        ``levels_m[0] … levels_m[-1]``.
     max_pixels:
         Pixel budget for the traced grid (see :data:`MAX_CONTOUR_PIXELS`);
         larger rasters are averaged down to fit.
@@ -700,7 +737,9 @@ def generate_contours(
     src = None
     band = work.GetRasterBand(1)
 
-    levels_raw, levels_m = _contour_levels(band, interval_m, base_m)
+    levels_raw, levels_m = _contour_levels(
+        band, interval_m, base_m, bracket=polygons,
+    )
     if not levels_raw:
         raise ValueError(
             "Nothing to contour — this layer has no reachable pixels, or its "
@@ -721,13 +760,28 @@ def generate_contours(
     # layer it just created, the GPKG driver defers the R-tree — no per-INSERT
     # triggers exist during the load — and builds it at flush on a background
     # thread. Turning it off to build the index by hand only loses the thread.
-    layer = dst.CreateLayer("contours", srs, ogr.wkbLineString25D)
-    layer.CreateField(ogr.FieldDefn("id", ogr.OFTInteger))
-    # elev_raw is the contour's raw band value, and the 25D geometry's Z carries
-    # the same number — alt_m below is the metres column to style and label on.
-    layer.CreateField(ogr.FieldDefn("elev_raw", ogr.OFTReal))
-    # Declared up front so the metres column costs no ALTER TABLE later.
-    layer.CreateField(ogr.FieldDefn("alt_m", ogr.OFTReal))
+    layer_name = BANDS_LAYER if polygons else CONTOURS_LAYER
+    if polygons:
+        # GDAL's polygon writer emits 2-D MultiPolygons (measured, GDAL 3.6.2:
+        # every feature MULTIPOLYGON, no Z) — declared as such so the GPKG
+        # geometry column matches what is written.
+        layer = dst.CreateLayer(layer_name, srs, ogr.wkbMultiPolygon)
+        layer.CreateField(ogr.FieldDefn("id", ogr.OFTInteger))
+        # Raw band bounds (fields 1 and 2 for ELEV_FIELD_MIN/MAX), then the
+        # metres columns to style on, declared up front like alt_m below.
+        layer.CreateField(ogr.FieldDefn("elev_min_raw", ogr.OFTReal))
+        layer.CreateField(ogr.FieldDefn("elev_max_raw", ogr.OFTReal))
+        layer.CreateField(ogr.FieldDefn("alt_min_m", ogr.OFTReal))
+        layer.CreateField(ogr.FieldDefn("alt_max_m", ogr.OFTReal))
+    else:
+        layer = dst.CreateLayer(layer_name, srs, ogr.wkbLineString25D)
+        layer.CreateField(ogr.FieldDefn("id", ogr.OFTInteger))
+        # elev_raw is the contour's raw band value, and the 25D geometry's Z
+        # carries the same number — alt_m below is the metres column to style
+        # and label on.
+        layer.CreateField(ogr.FieldDefn("elev_raw", ogr.OFTReal))
+        # Declared up front so the metres column costs no ALTER TABLE later.
+        layer.CreateField(ogr.FieldDefn("alt_m", ogr.OFTReal))
 
     canceled = False
 
@@ -752,12 +806,37 @@ def generate_contours(
     # (older GDAL gives FIXED_LEVELS precedence), and the interval iterator
     # includes the data endpoints this function deliberately excludes. Those
     # extra contours would sit outside every legend class — drawn by nothing.
+    #
+    # Filled bands (POLYGONIZE=YES), measured with GDAL 3.6.2 on a synthetic
+    # raw ramp 10…350 with no-data strips (the guarantees below are pinned,
+    # version-independently, by tests/test_contour_bands.py):
+    # * GDAL fills every step between consecutive FIXED_LEVELS, PLUS an
+    #   open band below the first level when data lies under it and one above
+    #   the last when data reaches it (levels 100,200,300 → four bands, the
+    #   top one with max = 4294967295, a sentinel no legend class holds).
+    #   A value exactly ON the last level counts as above it: levels
+    #   …,300,350 over data max 350 gave a sliver band 350…4294967295 along
+    #   the raster's half-pixel edge.
+    # * The lowest band's min field is not its level: 0.0 for levels
+    #   50,100 (band below 50) and for levels 5,100 / 10,100 (band 5…100 /
+    #   10…100) alike; the max field is right for every closed band.
+    # * No-data pixels are excluded: the bands' areas sum to the valid
+    #   pixels exactly (80 + 100 + 100 + 55 of a 40 × 10 grid less a 5 × 3
+    #   hole and a 5-column strip).
+    # Hence the bracketed level grid (_contour_levels(bracket=True)): first
+    # level ≤ the data minimum, last strictly above the maximum, so GDAL has
+    # no open band to emit, and the bounds are rewritten from the reliable
+    # max below. Anything outside the bracket (a GDAL that emits empty open
+    # bands) is deleted — it holds no data by construction.
     options = [
         "FIXED_LEVELS=" + ",".join(f"{lv:.6f}" for lv in levels_raw),
         f"NODATA={float(nodata)}",
         "ID_FIELD=0",
-        "ELEV_FIELD=1",
     ]
+    if polygons:
+        options += ["POLYGONIZE=YES", "ELEV_FIELD_MIN=1", "ELEV_FIELD_MAX=2"]
+    else:
+        options.append("ELEV_FIELD=1")
 
     # One transaction around the whole load. Without it each CreateFeature is
     # its own SQLite commit — an fsync per line — which is what made contouring
@@ -803,15 +882,36 @@ def generate_contours(
 
     # Metres attribute as ONE set-based UPDATE rather than a per-feature
     # SetFeature() loop, for the same reason the load is wrapped above.
-    result = dst.ExecuteSQL(
-        f"UPDATE contours SET alt_m = COALESCE(elev_raw, 0) * {MIN_ALT_STEP_M}"  # nosec B608 — constant, own schema
-    )
-    if result is not None:  # UPDATE yields no result set; release if one appears
-        dst.ReleaseResultSet(result)
+    if polygons:
+        step_raw = interval_m / MIN_ALT_STEP_M
+        lo_raw, hi_raw = levels_raw[0], levels_raw[-1]
+        tol = step_raw * 1e-6
+        statements = [
+            # Outside the bracket = an open band GDAL should not have had
+            # data for (see above); never a legend class, so never written.
+            f"DELETE FROM bands WHERE elev_max_raw IS NULL "  # nosec B608 — numeric constants, own schema
+            f"OR elev_max_raw > {hi_raw + tol!r} "
+            f"OR elev_max_raw < {lo_raw + step_raw - tol!r}",
+            # Each band is one step: its lower bound is its upper less the
+            # interval (GDAL's own min field is wrong for the lowest band).
+            f"UPDATE bands SET elev_min_raw = elev_max_raw - {step_raw!r}, "  # nosec B608 — numeric constants, own schema
+            f"alt_max_m = elev_max_raw * {MIN_ALT_STEP_M!r}, "
+            f"alt_min_m = (elev_max_raw - {step_raw!r}) * {MIN_ALT_STEP_M!r}",
+        ]
+    else:
+        statements = [
+            f"UPDATE contours SET alt_m = COALESCE(elev_raw, 0) * {MIN_ALT_STEP_M}",  # nosec B608 — constant, own schema
+        ]
+    for statement in statements:
+        result = dst.ExecuteSQL(statement)
+        if result is not None:  # UPDATE yields no result set; release if one appears
+            dst.ReleaseResultSet(result)
+    if polygons:
+        feature_count = layer.GetFeatureCount()
 
     # Close the GeoPackage before returning — the caller opens this file in
     # QGIS the moment we do. Layer proxy first, as in the failure path.
     layer = band = work = dst = None
     return ContourResult(
-        out_path, levels_m, feature_count, resolution, decimated,
+        out_path, levels_m, feature_count, resolution, decimated, polygons,
     )
