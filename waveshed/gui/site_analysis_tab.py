@@ -120,6 +120,7 @@ from ..core.terrain_adapter import (
 )
 from ..core import abt_index
 from ..core import range_profile as rp
+from ..core import site_io
 from ..core import terrain_index
 from . import layer_picker
 from . import terrain_dirs
@@ -135,6 +136,7 @@ from .height_inputs import MIN_AMSL_M, bind_height_mode
 from .output_dir import SITE_OUTPUT_DIR_KEY, bind_output_dir, save_output_dir
 from .map_tools import activate_point_capture
 from .range_profile_dialog import RangeProfileDialog
+from . import site_io_dialog
 
 TAG = "Waveshed"
 
@@ -388,6 +390,7 @@ def _terrain_dir_checks(terrain_dir: str, union: Dict[str, float],
 # Column definitions -- identical for both LOS and LOSS modes.
 # Freq / ERP come from the selected asset, not from separate table columns.
 _SITE_COLUMNS = [
+    "Use / Name",
     "Asset",
     "Location",
     "Height (m)",
@@ -399,14 +402,22 @@ _SITE_COLUMNS = [
 ]
 
 # Column indices for convenience.
-_COL_ASSET = 0
-_COL_LOCATION = 1
-_COL_HEIGHT = 2
-_COL_HEIGHT_MODE = 3
-_COL_AZ_ROTATION = 4
-_COL_AZ_START = 5
-_COL_AZ_END = 6
-_COL_RANGE = 7
+_COL_USE = 0          # check box (computed or not) + the site's name
+_COL_ASSET = 1
+_COL_LOCATION = 2
+_COL_HEIGHT = 3
+_COL_HEIGHT_MODE = 4
+_COL_AZ_ROTATION = 5
+_COL_AZ_START = 6
+_COL_AZ_END = 7
+_COL_RANGE = 8
+
+#: Tooltip of the Use / Name column header (and its cells).
+USE_TIP = (
+    "Only checked sites are computed.\n"
+    "Click this header to check all / none. Double-click a cell to name "
+    "its site (the name goes into the result layer names and saved files)."
+)
 
 #: Tooltip of the AZ Rotation column (and its spin boxes).
 AZ_ROTATION_TIP = (
@@ -445,6 +456,7 @@ def asset_has_pattern(asset: Optional[dict]) -> bool:
 # header text — "AZ Rotation (deg)" is the long one, and a column narrower than
 # its own header reads as broken even when the widget inside still works.
 _COL_WIDTHS = {
+    _COL_USE: 100,
     _COL_ASSET: 150,
     _COL_HEIGHT: 90,
     _COL_HEIGHT_MODE: 100,
@@ -822,6 +834,15 @@ class SiteAnalysisTab(QWidget):
         self._sites_rb.setColor(QColor(0, 200, 255, 200))
         self._sites_rb.setWidth(3)
         self._sites_rb.setIconSize(12)
+        # Unchecked sites: still shown, as hollow grey rings (not computed).
+        self._sites_rb_off = QgsRubberBand(
+            self.iface.mapCanvas(), QgsWkbTypes.GeometryType.PointGeometry,
+        )
+        self._sites_rb_off.setStrokeColor(QColor(130, 130, 130, 220))
+        self._sites_rb_off.setFillColor(QColor(0, 0, 0, 0))
+        self._sites_rb_off.setIcon(QgsRubberBand.IconType.ICON_CIRCLE)
+        self._sites_rb_off.setWidth(2)
+        self._sites_rb_off.setIconSize(12)
 
         self._build_ui()
         self._connect_signals()
@@ -967,7 +988,8 @@ class SiteAnalysisTab(QWidget):
 
         Only Propagation mode ('LOSS') reads assets — LOS and LOS Floor
         ignore them. A blank Asset is allowed (433 MHz / 10 W, documented).
-        Rows without a location are skipped by the run, so not judged.
+        Rows without a location or with Use unchecked are skipped by the
+        run, so not judged.
         """
         if mode != "LOSS":
             return None
@@ -975,6 +997,8 @@ class SiteAnalysisTab(QWidget):
         for site_idx, site in enumerate(sites):
             name = (site.get("asset_name") or "").strip()
             if not name or site.get("coords") is None:
+                continue
+            if not site.get("use", True):
                 continue
             if self._get_asset(name) is None:
                 missing.append(f'Site {site_idx + 1}: "{name}"')
@@ -1047,8 +1071,19 @@ class SiteAnalysisTab(QWidget):
         header = QHBoxLayout()
         header.addWidget(QLabel("Sites"))
         header.addStretch()
+        self.btn_load_sites = QPushButton("Load sites…")
+        self.btn_load_sites.setToolTip(
+            "Load sites from a project vector layer or a file (GeoPackage, "
+            "Shapefile, GeoJSON, KML, CSV …), mapping its fields to the "
+            "table's columns.")
+        self.btn_save_sites = QPushButton("Save sites…")
+        self.btn_save_sites.setToolTip(
+            "Save the sites with a location as a point layer (GeoPackage or "
+            "CSV, WGS84).")
         self.btn_add_site = QPushButton("Add")
         self.btn_remove_site = QPushButton("Remove")
+        header.addWidget(self.btn_load_sites)
+        header.addWidget(self.btn_save_sites)
         header.addWidget(self.btn_add_site)
         header.addWidget(self.btn_remove_site)
         layout.addLayout(header)
@@ -1071,7 +1106,12 @@ class SiteAnalysisTab(QWidget):
         with contextlib.suppress(Exception):  # a tooltip is informative only
             self.sites_table.horizontalHeaderItem(_COL_AZ_ROTATION).setToolTip(
                 AZ_ROTATION_TIP)
+        with contextlib.suppress(Exception):  # a tooltip is informative only
+            self.sites_table.horizontalHeaderItem(_COL_USE).setToolTip(USE_TIP)
         header = self.sites_table.horizontalHeader()
+        # Clicking the Use / Name header checks all sites, or none.
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(self._on_sites_header_clicked)
 
         # Every data column holds a *cell widget* (combo/spin), not item data.
         # `ResizeToContents` measures item data, which those columns do not
@@ -1297,6 +1337,9 @@ class SiteAnalysisTab(QWidget):
     def _connect_signals(self) -> None:
         self.btn_add_site.clicked.connect(self._on_add_site)
         self.btn_remove_site.clicked.connect(self._on_remove_site)
+        self.btn_save_sites.clicked.connect(self._on_save_sites)
+        self.btn_load_sites.clicked.connect(self._on_load_sites)
+        self.sites_table.itemChanged.connect(self._on_site_item_changed)
         self.btn_add_alt.clicked.connect(self._on_add_altitude)
         self.btn_remove_alt.clicked.connect(self._on_remove_altitude)
         self.btn_browse_dir.clicked.connect(self._on_browse_dir)
@@ -1487,7 +1530,18 @@ class SiteAnalysisTab(QWidget):
         row = self.sites_table.rowCount()
         self.sites_table.insertRow(row)
 
-        # -- Column 0: Asset (QComboBox dropdown) --
+        # -- Use / Name: check box (computed or not) + editable site name --
+        use_item = QTableWidgetItem("")
+        use_item.setFlags(
+            Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+            | Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsUserCheckable)
+        use_item.setCheckState(Qt.CheckState.Checked)
+        use_item.setToolTip(USE_TIP)
+        blocked = self.sites_table.blockSignals(True)
+        self.sites_table.setItem(row, _COL_USE, use_item)
+        self.sites_table.blockSignals(blocked)
+
+        # -- Asset (QComboBox dropdown) --
         combo_asset = QComboBox()
         combo_asset.addItem("")  # blank default
         combo_asset.addItems(self._asset_names())
@@ -1496,7 +1550,7 @@ class SiteAnalysisTab(QWidget):
         )
         self.sites_table.setCellWidget(row, _COL_ASSET, combo_asset)
 
-        # -- Column 1: Location (lat spinbox + lon spinbox + Pick button) --
+        # -- Location (lat spinbox + lon spinbox + Pick button) --
         loc_container = QWidget()
         loc_layout = QHBoxLayout(loc_container)
         loc_layout.setContentsMargins(2, 0, 2, 0)
@@ -1504,7 +1558,7 @@ class SiteAnalysisTab(QWidget):
 
         spin_lat = QDoubleSpinBox()
         spin_lat.setObjectName("spin_lat")
-        spin_lat.setRange(-90.0, 90.0)
+        spin_lat.setRange(*site_io.LAT_RANGE)
         spin_lat.setDecimals(6)
         spin_lat.setValue(0.0)
         spin_lat.setPrefix("Lat ")
@@ -1516,7 +1570,7 @@ class SiteAnalysisTab(QWidget):
 
         spin_lon = QDoubleSpinBox()
         spin_lon.setObjectName("spin_lon")
-        spin_lon.setRange(-180.0, 180.0)
+        spin_lon.setRange(*site_io.LON_RANGE)
         spin_lon.setDecimals(6)
         spin_lon.setValue(0.0)
         spin_lon.setPrefix("Lon ")
@@ -1535,15 +1589,15 @@ class SiteAnalysisTab(QWidget):
 
         self.sites_table.setCellWidget(row, _COL_LOCATION, loc_container)
 
-        # -- Column 2: Height (m) --
+        # -- Height (m) --  (limits shared with site_io's load validation)
         spin_height = QDoubleSpinBox()
-        spin_height.setRange(MIN_AMSL_M, 10000.0)
-        spin_height.setValue(30.0)
-        spin_height.setDecimals(1)
+        spin_height.setRange(MIN_AMSL_M, site_io.HEIGHT_MAX_M)
+        spin_height.setDecimals(site_io.HEIGHT_DECIMALS)
+        spin_height.setValue(site_io.DEFAULTS["height"])
         spin_height.setSuffix(" m")
         self.sites_table.setCellWidget(row, _COL_HEIGHT, spin_height)
 
-        # -- Column 3: Height Mode --
+        # -- Height Mode --
         combo_mode = QComboBox()
         combo_mode.addItems(["AGL", "AMSL"])
         self.sites_table.setCellWidget(row, _COL_HEIGHT_MODE, combo_mode)
@@ -1552,10 +1606,10 @@ class SiteAnalysisTab(QWidget):
         # floor for AGL, below sea level allowed for AMSL. See gui.height_inputs.
         bind_height_mode(spin_height, combo_mode)
 
-        # -- Column 4: AZ Rotation (deg) --
+        # -- AZ Rotation (deg) --
         # Whole degrees: the engine rounds the rotation (antenna.rs).
         spin_az_rot = QDoubleSpinBox()
-        spin_az_rot.setRange(0.0, 359.0)
+        spin_az_rot.setRange(*site_io.AZ_ROTATION_RANGE)
         spin_az_rot.setDecimals(0)
         spin_az_rot.setValue(0.0)
         spin_az_rot.setWrapping(True)
@@ -1565,26 +1619,26 @@ class SiteAnalysisTab(QWidget):
         # Blank asset at first: no pattern, nothing to rotate.
         self._update_az_rotation_state(row)
 
-        # -- Column 5: AZ Start (deg) --
+        # -- AZ Start (deg) --
         spin_az_start = QDoubleSpinBox()
-        spin_az_start.setRange(0.0, 360.0)
+        spin_az_start.setRange(*site_io.AZ_RANGE)
+        spin_az_start.setDecimals(site_io.AZ_DECIMALS)
         spin_az_start.setValue(0.0)
-        spin_az_start.setDecimals(1)
         spin_az_start.setSuffix("\u00b0")
         self.sites_table.setCellWidget(row, _COL_AZ_START, spin_az_start)
 
-        # -- Column 6: AZ End (deg) --
+        # -- AZ End (deg) --
         spin_az_end = QDoubleSpinBox()
-        spin_az_end.setRange(0.0, 360.0)
+        spin_az_end.setRange(*site_io.AZ_RANGE)
+        spin_az_end.setDecimals(site_io.AZ_DECIMALS)
         spin_az_end.setValue(360.0)
-        spin_az_end.setDecimals(1)
         spin_az_end.setSuffix("\u00b0")
         self.sites_table.setCellWidget(row, _COL_AZ_END, spin_az_end)
 
-        # -- Column 7: Range (km) --
+        # -- Range (km) --
         spin_range = QSpinBox()
-        spin_range.setRange(1, 500)
-        spin_range.setValue(50)
+        spin_range.setRange(*site_io.RANGE_KM_RANGE)
+        spin_range.setValue(site_io.DEFAULTS["range"])
         spin_range.setSuffix(" km")
         self.sites_table.setCellWidget(row, _COL_RANGE, spin_range)
 
@@ -1627,18 +1681,190 @@ class SiteAnalysisTab(QWidget):
         self._update_rubber_band()
 
     def _update_rubber_band(self) -> None:
-        """Redraw site position markers on the map canvas."""
+        """Redraw site position markers on the map canvas: checked sites as
+        cyan dots, unchecked ones as hollow grey rings."""
         self._sites_rb.reset(QgsWkbTypes.GeometryType.PointGeometry)
+        off_rb = getattr(self, "_sites_rb_off", None)
+        if off_rb is not None:
+            off_rb.reset(QgsWkbTypes.GeometryType.PointGeometry)
         canvas = self.iface.mapCanvas()
         canvas_crs = canvas.mapSettings().destinationCrs()
         wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
         xform = QgsCoordinateTransform(wgs84, canvas_crs, QgsProject.instance())
 
-        for _row, (lat, lon) in sorted(self._site_coords.items()):
+        for row, (lat, lon) in sorted(self._site_coords.items()):
             if lat == 0.0 and lon == 0.0:
                 continue
             pt = xform.transform(QgsPointXY(lon, lat))
-            self._sites_rb.addPoint(pt)
+            if self._row_used(row) or off_rb is None:
+                self._sites_rb.addPoint(pt)
+            else:
+                off_rb.addPoint(pt)
+
+    # -- Use / Name column ----------------------------------------------------
+
+    def _row_used(self, row: int) -> bool:
+        """True unless *row*'s Use box is unchecked."""
+        item = self.sites_table.item(row, _COL_USE)
+        if not isinstance(item, QTableWidgetItem):
+            return True
+        return item.checkState() != Qt.CheckState.Unchecked
+
+    def _row_name(self, row: int) -> str:
+        item = self.sites_table.item(row, _COL_USE)
+        if not isinstance(item, QTableWidgetItem):
+            return ""
+        return (item.text() or "").strip()
+
+    def _set_row_use_name(self, row: int, use: bool, name: str) -> None:
+        item = self.sites_table.item(row, _COL_USE)
+        if item is None:
+            return
+        blocked = self.sites_table.blockSignals(True)
+        item.setText(name or "")
+        item.setCheckState(Qt.CheckState.Checked if use
+                           else Qt.CheckState.Unchecked)
+        self.sites_table.blockSignals(blocked)
+
+    def _on_site_item_changed(self, item) -> None:
+        """A Use box toggled (or a name edited): redraw the markers."""
+        with contextlib.suppress(Exception):  # an item of no column
+            if item.column() != _COL_USE:
+                return
+        self._update_rubber_band()
+
+    def _on_sites_header_clicked(self, col: int) -> None:
+        """Use / Name header: check every site, or none when all are."""
+        if col != _COL_USE:
+            return
+        rows = range(self.sites_table.rowCount())
+        check = not all(self._row_used(r) for r in rows)
+        blocked = self.sites_table.blockSignals(True)
+        for r in rows:
+            item = self.sites_table.item(r, _COL_USE)
+            if item is not None:
+                item.setCheckState(Qt.CheckState.Checked if check
+                                   else Qt.CheckState.Unchecked)
+        self.sites_table.blockSignals(blocked)
+        self._update_rubber_band()
+
+    # -- Save / Load sites ----------------------------------------------------
+
+    def _table_records(self) -> Tuple[List[site_io.SiteRecord], int]:
+        """Every row with a location as a record, and how many rows have
+        none (those are not saved)."""
+        records: List[site_io.SiteRecord] = []
+        unlocated = 0
+        for site in self._read_sites():
+            coords = site.get("coords")
+            if coords is None:
+                unlocated += 1
+                continue
+            records.append(site_io.SiteRecord(
+                lat=float(coords[0]), lon=float(coords[1]),
+                name=site.get("name", ""), use=bool(site.get("use", True)),
+                height=float(site.get("height", 30.0)),
+                height_ref=site.get("height_mode", "AGL"),
+                asset=site.get("asset_name", "") or "",
+                az_rotation=float(site.get("az_rotation", 0.0)),
+                az_start=float(site.get("az_start", 0.0)),
+                az_end=float(site.get("az_end", 360.0)),
+                range_km=int(site.get("range", 50)),
+            ))
+        return records, unlocated
+
+    def _on_save_sites(self) -> None:
+        """Save sites…: the located rows as a WGS84 point layer."""
+        records, unlocated = self._table_records()
+        if not records:
+            QMessageBox.information(
+                self, "Save sites",
+                "No site has a location yet — there is nothing to save.")
+            return
+        dlg = site_io_dialog.SaveSitesDialog(self, len(records), unlocated)
+        if not dlg.exec():
+            return
+        path, fmt = dlg.path(), dlg.fmt()
+        try:
+            site_io.write_sites(path, records, fmt)
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.critical(self, "Save sites",
+                                 f"The sites could not be saved to {path}:\n\n{exc}")
+            return
+        msg = f"{len(records)} site(s) saved to {path}"
+        if unlocated:
+            msg += f" ({unlocated} row(s) without a location not saved)"
+        QgsMessageLog.logMessage(msg, TAG, Qgis.MessageLevel.Info)
+        if dlg.add_to_project():
+            problem = site_io_dialog.add_saved_layer(path)
+            if problem:
+                QMessageBox.warning(self, "Save sites",
+                                    f"Saved, but not added to the project: {problem}")
+        with contextlib.suppress(Exception):  # no bar (tests, headless)
+            self.iface.messageBar().pushMessage(
+                "Waveshed", msg, Qgis.MessageLevel.Success, 6)
+
+    def _on_load_sites(self) -> None:
+        """Load sites…: mapping dialog, then the rows, then the report."""
+        self._refresh_asset_cache()
+        dlg = site_io_dialog.LoadSitesDialog(self.iface, self._asset_names(), self)
+        if not dlg.exec() or dlg.load_result is None:
+            return
+        result = dlg.load_result
+        self._apply_records(result.records, dlg.replace())
+        QgsMessageLog.logMessage(
+            site_io.format_report(result, max_lines=1000), TAG,
+            Qgis.MessageLevel.Info)
+        site_io_dialog.show_load_report(self, result)
+
+    def _apply_records(self, records: List[site_io.SiteRecord],
+                       replace: bool) -> None:
+        """Put *records* into the table: instead of every row (*replace*)
+        or after them. Appending to the start-up state (one row without a
+        location or name) replaces that row."""
+        if not replace and self.sites_table.rowCount() == 1 and (
+                self._read_sites()[0].get("coords") is None
+                and not self._row_name(0)):
+            replace = True
+        if replace:
+            self.sites_table.setRowCount(0)
+            self._site_coords = {}
+        for rec in records:
+            row = self._add_site_row_internal()
+            self._set_row_record(row, rec)
+        self._update_rubber_band()
+
+    def _set_row_record(self, row: int, rec: site_io.SiteRecord) -> None:
+        """Fill *row* from *rec* (asset first, without its height auto-fill;
+        the height mode before the height, which it bounds)."""
+        self._set_row_use_name(row, rec.use, rec.name)
+        combo_a = self.sites_table.cellWidget(row, _COL_ASSET)
+        if isinstance(combo_a, QComboBox):
+            blocked = combo_a.blockSignals(True)
+            idx = combo_a.findText(rec.asset or "")
+            if idx < 0 and rec.asset:
+                combo_a.addItem(rec.asset)
+                idx = combo_a.count() - 1
+            combo_a.setCurrentIndex(max(idx, 0))
+            combo_a.blockSignals(blocked)
+        combo_m = self.sites_table.cellWidget(row, _COL_HEIGHT_MODE)
+        if isinstance(combo_m, QComboBox):
+            idx = combo_m.findText(rec.height_ref)
+            if idx >= 0:
+                combo_m.setCurrentIndex(idx)
+        for col, value in ((_COL_HEIGHT, rec.height),
+                           (_COL_AZ_ROTATION, rec.az_rotation),
+                           (_COL_AZ_START, rec.az_start),
+                           (_COL_AZ_END, rec.az_end)):
+            spin = self.sites_table.cellWidget(row, col)
+            if isinstance(spin, QDoubleSpinBox):
+                spin.setValue(float(value))
+        spin_r = self.sites_table.cellWidget(row, _COL_RANGE)
+        if isinstance(spin_r, QSpinBox):
+            spin_r.setValue(int(rec.range_km))
+        self._update_az_rotation_state(row)
+        self._site_coords[row] = (float(rec.lat), float(rec.lon))
+        self._update_location_spinboxes(row, float(rec.lat), float(rec.lon))
 
     def _on_add_site(self) -> None:
         """Add a new site row with default values."""
@@ -1843,7 +2069,11 @@ class SiteAnalysisTab(QWidget):
         """Read all site rows into a list of dicts."""
         sites: List[Dict] = []
         for row in range(self.sites_table.rowCount()):
-            site: Dict = {}
+            site: Dict = {"row": row}
+
+            # Use box and name (Use / Name column).
+            site["use"] = self._row_used(row)
+            site["name"] = self._row_name(row)
 
             # Asset name.
             combo_a = self.sites_table.cellWidget(row, _COL_ASSET)
@@ -1851,8 +2081,11 @@ class SiteAnalysisTab(QWidget):
                 combo_a.currentText() if isinstance(combo_a, QComboBox) else ""
             )
 
-            # Coordinates.
-            site["coords"] = self._site_coords.get(row)
+            # Coordinates; 0/0 is "no location" (a cleared row).
+            coords = self._site_coords.get(row)
+            if coords is not None and coords[0] == 0.0 and coords[1] == 0.0:
+                coords = None
+            site["coords"] = coords
 
             # Height.
             spin_h = self.sites_table.cellWidget(row, _COL_HEIGHT)
@@ -1925,8 +2158,11 @@ class SiteAnalysisTab(QWidget):
 
     def _profile_range_km(self) -> float:
         """Range the profile label and the Custom editor are drawn for — the
-        longest site range (each site's profile is clipped to its own)."""
-        ranges = [float(s.get("range") or 0) for s in self._read_sites()]
+        longest site range (each site's profile is clipped to its own) —
+        of the checked sites, or of all when none is checked."""
+        sites = self._read_sites()
+        sites = [s for s in sites if s.get("use", True)] or sites
+        ranges = [float(s.get("range") or 0) for s in sites]
         return max(ranges + [0.0]) or 50.0
 
     def _bands_for(self, base_m: int, range_km: float) -> Optional[list]:
@@ -2092,6 +2328,12 @@ class SiteAnalysisTab(QWidget):
             coords = site.get("coords")
             if coords is None:
                 continue  # skip sites without location
+            if not site.get("use", True):
+                continue  # Use unchecked: not computed
+            # "Site N" keeps the table's row number; a name follows it.
+            site_label = f"Site {site_idx + 1}"
+            if site.get("name"):
+                site_label += f" · {site['name']}"
 
             tx_lat, tx_lon = coords
 
@@ -2135,13 +2377,13 @@ class SiteAnalysisTab(QWidget):
                 )
                 if model == "MIN_ALT":
                     display_name = (
-                        f"Site {site_idx + 1} "
+                        f"{site_label} "
                         f"({tx_lat:.4f}, {tx_lon:.4f}) "
                         f"— LOS Floor"
                     )
                 else:
                     display_name = (
-                        f"Site {site_idx + 1} "
+                        f"{site_label} "
                         f"({tx_lat:.4f}, {tx_lon:.4f}) "
                         f"@ {rx_alt:.1f}m {rx_ref}"
                     )
@@ -2222,6 +2464,14 @@ class SiteAnalysisTab(QWidget):
             QMessageBox.warning(
                 self, "No Site Locations",
                 "Please set a location for at least one site.",
+            )
+            return
+        if not any(s.get("use", True) for s in sites_with_coords):
+            QMessageBox.warning(
+                self, "No Checked Sites",
+                "No site with a location is checked. Tick Use for at least "
+                "one located site (click the Use / Name header to check "
+                "all).",
             )
             return
 

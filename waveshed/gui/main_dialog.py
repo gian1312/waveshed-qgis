@@ -157,8 +157,8 @@ class AetherMainDialog(QDialog):
 
         self.setWindowTitle("Waveshed")
         # Wide enough for the sites table in Propagation mode, which shows
-        # two more columns than LOS (Asset, AZ Rotation) and totals ~785 px of
-        # fixed columns before Location gets any. At the old 640 the table was
+        # two more columns than LOS (Asset, AZ Rotation) and totals ~885 px of
+        # fixed columns (Use / Name included) before Location gets any. At the old 640 the table was
         # narrower than its own contents in the mode that needs it most.
         # The tall tabs scroll (``_ScrollingTabs``), so this is only a floor
         # for the mode row and the tab bar.

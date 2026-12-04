@@ -582,6 +582,13 @@ two altitudes are six jobs, run one after another.</p>
 row is present at start-up. Columns:</p>
 <table border="1" cellspacing="0" cellpadding="4">
 <tr><th>Column</th><th>Meaning</th></tr>
+<tr><td><b>Use / Name</b></td><td>The check box: only checked sites are
+computed. An unchecked site keeps its values and stays on the canvas as a hollow
+grey ring, but the run, the asset check and the size estimates leave it out.
+Click the column header to check all sites, or none when all are checked.
+Double-click the cell to give the site a name (optional): it follows the site
+number in the result layer names (<code>Site 2 &middot; Hilltop (&hellip;)</code>)
+and is saved with the site.</td></tr>
 <tr><td><b>Asset</b></td><td>An emitter definition from the <b>Assets</b> tab.
 It supplies the frequency and ERP, and pre-fills the height and height mode
 from the asset's defaults. Left blank, the site runs at 433 MHz / 10 W ERP. An
@@ -611,6 +618,49 @@ the tiles the arc touches are prepared. Start &gt; End wraps past north
 <tr><td><b>Range (km)</b></td><td>Radius of the analysis disc,
 1&ndash;500 km, default 50.</td></tr>
 </table>
+
+<h3>Save sites&hellip; / Load sites&hellip;</h3>
+<p><b>Save sites&hellip;</b> (beside <b>Add</b> / <b>Remove</b>) writes every
+row with a location as a point layer in WGS84 (EPSG:4326): a
+<b>GeoPackage</b> (default) or a <b>CSV</b> (comma, UTF-8, <code>lat</code> /
+<code>lon</code> columns first). Fields: <code>name</code>, <code>use</code>
+(1/0), <code>height_m</code>, <code>height_ref</code> (AGL/AMSL),
+<code>asset</code> (empty = none), <code>az_rotation_deg</code>,
+<code>az_start_deg</code>, <code>az_end_deg</code>, <code>range_km</code> and
+<code>waveshed_sites</code> (the file's schema version, 1). Rows without a
+location are not saved. Tick <b>Add the saved layer to the project</b> to see
+it on the map at once.</p>
+<p><b>Load sites&hellip;</b> reads sites from a <b>project layer</b> (optionally
+<b>Selected features only</b>) or a <b>file</b>: anything QGIS opens as a vector
+layer (GeoPackage, Shapefile, GeoJSON, KML, &hellip;), or a CSV / TXT with
+<code>lat</code> / <code>lon</code> (or <code>x</code> / <code>y</code>, in a CRS
+you choose) columns &mdash; comma, semicolon or tab, decimal comma, a UTF-8 BOM
+are all recognised. <b>Replace</b> empties the table first; <b>Append</b> adds
+after the existing rows.</p>
+<ul>
+<li><b>Fields</b>: for each column (name, use, height, height reference,
+asset, AZ rotation, AZ start, AZ end, range) pick a <b>source field</b>, a
+<b>fixed value</b> or the <b>default</b>. Fields are matched by name
+automatically (case-insensitive: <code>height</code>, <code>h</code>,
+<code>agl</code>, <code>altitude</code>&hellip; for the height,
+<code>range</code>, <code>radius</code>, <code>dist</code>&hellip; for the
+range), and the mapping you load with is remembered per source. Height in
+<b>m</b> or <b>ft</b>, range in <b>km</b>, <b>m</b> or <b>mi</b>. Height
+reference values <code>agl</code> / <code>gnd</code> mean AGL,
+<code>amsl</code> / <code>msl</code> / <code>asl</code> mean AMSL (any case).
+A layer with Z offers <b>Height from geometry Z</b>; otherwise Z is
+ignored.</li>
+<li><b>Geometry</b>: points load as they are, a multipoint gives one site per
+part. Lines and polygons are refused unless you tick <b>Use centroid of lines /
+polygons</b>. Coordinates are transformed to WGS84 from the layer's CRS; a
+layer without a valid CRS is refused.</li>
+<li><b>Checks</b>: every row goes through the table's own limits (height
+floor, 0&ndash;360&deg; sectors, 1&ndash;500 km range, whole kilometres).
+Invalid rows are skipped; an asset that is not in the assets folder loads as no
+asset. The preview shows the first rows as they will load, and the end report
+says <i>N loaded, M skipped</i> with the reasons. Above 200 sites Waveshed asks
+first: every site is a run job.</li>
+</ul>
 
 <h3>Altitudes</h3>
 <p>The <b>Altitudes</b> table (also with <b>Add</b> / <b>Remove</b>) lists the
