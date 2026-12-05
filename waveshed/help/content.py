@@ -48,7 +48,7 @@ loads the result back into QGIS as styled layers.</p>
 <ul>
 <li><b>360&deg; site analysis</b> — an area map around a transmitter: pure
 geometric line of sight, received signal strength (ITM), or the
-<b>LOS Floor</b> surface (the lowest altitude at which every location first
+<b>Minimum Visible Height</b> surface (the lowest altitude at which every location first
 sees the transmitter).</li>
 <li><b>Point-to-point links</b> — one link, or a whole batch of them from a
 CSV, with signal strength, path loss and terrain profiles.</li>
@@ -59,11 +59,11 @@ CSV, with signal strength, path loss and terrain profiles.</li>
 <h3>Where the plugin lives</h3>
 <ul>
 <li>Menu <b>Plugins &rarr; Waveshed</b>, with <b>Waveshed Analysis</b>
-(the main dialog), <b>Altitude Explorer</b> (a dock for LOS Floor results) and
+(the main dialog), <b>Altitude Explorer</b> (a dock for Minimum Visible Height results) and
 <b>Waveshed Help</b> (this text). The first two also sit on the
 <b>Waveshed</b> toolbar.</li>
 <li>The main dialog has an <b>Analysis Mode:</b> row at the top
-(<b>Line of Sight (LOS)</b>, <b>Propagation</b>, <b>LOS Floor</b>) and the
+(<b>Viewshed (LOS)</b>, <b>Propagation</b>, <b>Minimum Visible Height</b>) and the
 tabs <b>360&deg;</b>, <b>P2P Link</b>, <b>Assets</b>, <b>Map Converter</b>,
 <b>Settings</b> and <b>Help</b>. The mode row applies to both analysis
 tabs.</li>
@@ -242,7 +242,7 @@ _MODELS = """
 computed. It applies to whichever analysis tab you are on, and it changes which
 controls the tabs show.</p>
 
-<h3>Line of Sight (LOS)</h3>
+<h3>Viewshed (LOS)</h3>
 <p>Pure geometry: can a receiver at the given altitude see the transmitter's
 antenna over the terrain surface (buildings included when you asked for them),
 over the earth's curvature that <b>Earth Radius Mode</b> sets (Real, k = 1, by
@@ -263,7 +263,7 @@ a user choice in 0.2.0: it ignores terrain entirely, so on a terrain analysis
 tool it reads as a modelling option when it is really a lower bound. Results
 computed with it still load and style correctly.</p>
 
-<h3>LOS Floor</h3>
+<h3>Minimum Visible Height</h3>
 <p>One run that answers coverage at <i>every</i> altitude. For each location the
 engine returns the <b>lowest altitude above ground at which that location first
 gains line of sight</b> to the transmitter; locations that never see it are
@@ -283,20 +283,21 @@ live at any altitude without recomputing.</li>
 </ul>
 <p>On the wire the model is called <code>MIN_ALT</code>; that is the name in
 the job JSON, in the Processing dropdown and on the layer's stamp. In the user
-interface it is <b>LOS Floor</b>.</p>
+interface it is <b>Minimum Visible Height</b> (called <b>LOS Floor</b> up to
+plugin 0.4.4).</p>
 
 <h3>Earth Radius Mode</h3>
 <p>Both analysis tabs carry <b>Earth Radius Mode:</b> in every mode: the
-earth's curvature shapes the horizon of a plain LOS or LOS Floor run as much as
+earth's curvature shapes the horizon of a plain LOS or Minimum Visible Height run as much as
 an ITM one. Two choices:</p>
 <ul>
 <li><b>Real (k = 1)</b> — the geometric earth, no refraction. The default for
-LOS and LOS Floor.</li>
+LOS and Minimum Visible Height.</li>
 <li><b>4/3 earth</b> — standard refraction: the engine derives the effective
 curvature from the surface refractivity, which at N = 301 gives the familiar
 k &asymp; 4/3 earth. The default for Propagation (SIMPLE_LOSS and ITM).</li>
 </ul>
-<p>Your pick is kept separately for LOS / LOS Floor and for Propagation while
+<p>Your pick is kept separately for LOS / Minimum Visible Height and for Propagation while
 the dialog is open: switching modes shows that mode's last pick, or its
 default. Real needs aether_core 0.5.2 or newer; with an older engine it is
 greyed out (the tooltip says why) and 4/3 is used.</p>
@@ -355,8 +356,8 @@ substitution is logged, so it cannot seed bad site rows.</li>
 prints a <code>[Warn]</code>, so old job files still run. The plugin does not
 rely on that.</p>
 
-<h3>LOS Floor is the exception</h3>
-<p>In <b>LOS Floor</b> mode the receiver altitude is the answer, not an input,
+<h3>Minimum Visible Height is the exception</h3>
+<p>In <b>Minimum Visible Height</b> mode the receiver altitude is the answer, not an input,
 so the receiver is exempt from the floor (a 0 m receiver is exactly the
 question being asked). The transmitter is a real antenna and is checked
 normally.</p>
@@ -365,7 +366,7 @@ normally.</p>
 <p>A coverage layer answers "at the receiver altitude you asked for". A LOS
 Floor layer is measured <b>above ground</b> by default; the Altitude Explorer
 can build a sea-level twin of it, which answers "what altitude must I hold
-here" — see <a href="#altitude-explorer">LOS Floor and the Altitude
+here" — see <a href="#altitude-explorer">Minimum Visible Height and the Altitude
 Explorer</a>.</p>
 """
 
@@ -593,7 +594,7 @@ It supplies the frequency and ERP, and pre-fills the height and height mode
 from the asset's defaults. Left blank, the site runs at 433 MHz / 10 W ERP. An
 asset renamed or deleted outside this row stays shown under its old name, and a
 Propagation run refuses that site until another asset (or blank) is picked.
-Hidden in LOS and LOS Floor modes, which have no frequency or power.</td></tr>
+Hidden in LOS and Minimum Visible Height modes, which have no frequency or power.</td></tr>
 <tr><td><b>Location</b></td><td><b>Lat</b> and <b>Lon</b> in decimal degrees
 (six decimals, WGS84) plus <b>Pick</b>, which minimises the dialog and lets you
 click the site on the map canvas. Placed sites are drawn on the canvas as cyan
@@ -667,7 +668,7 @@ receiver altitudes to compute: one <b>Altitude (m)</b> per row, each with a
 <b>Reference</b> of <b>AGL</b> or <b>AMSL</b>. The default row is <b>1.5 m AGL</b> — a person with a handheld.
 Add 100 m AGL for a drone, or 3000 m AMSL for an aircraft. Every altitude costs
 a full run.</p>
-<p>In <b>LOS Floor</b> mode the table is replaced by a note: that single run
+<p>In <b>Minimum Visible Height</b> mode the table is replaced by a note: that single run
 already covers every altitude.</p>
 
 <h3>Analysis Parameters</h3>
@@ -717,7 +718,7 @@ or 250 m (its terrain tiles do not line up with 5 m / 10 m ones).</td></tr>
 <b>Adaptive</b> / <b>Custom</b> you choose it: the steps decide how finely each
 ray samples the terrain, the output pixel decides the map's grid. A coarser
 output keeps the near-field accuracy of the fine steps at a fraction of the file
-size (2 m steps to 500 km: ~370 GB at 2 m pixels for LOS Floor, ~1.8 GB at 30 m).
+size (2 m steps to 500 km: ~370 GB at 2 m pixels for Minimum Visible Height, ~1.8 GB at 30 m).
 Each pixel then shows the value at one point of its cell, not an average of the
 cell. The grey line under it shows the estimated size.
 <br>With a pre-built <code>.abt</code> terrain folder the plugin picks, per
@@ -734,7 +735,7 @@ unchecked, no band gets buildings.</td></tr>
 <b>GPU</b> or <b>CPU</b>. Forcing CPU is much slower but sidesteps a driver
 problem.</td></tr>
 <tr><td><b>Earth Radius Mode:</b></td><td><b>Real (k = 1)</b> or
-<b>4/3 earth</b>, in every mode; LOS and LOS Floor default to Real, Propagation
+<b>4/3 earth</b>, in every mode; LOS and Minimum Visible Height default to Real, Propagation
 to 4/3 — see <a href="#models">Modes and models</a>.</td></tr>
 <tr><td><b>Output Dir:</b></td><td>Where results are written, with
 <b>Browse...</b>. Defaults to <code>aether_output</code> in the system temp
@@ -794,7 +795,7 @@ loaded.</p>
 <p>Every successful run adds its layers under <b>Waveshed &rarr; Coverage
 &rarr; Run &lt;timestamp&gt;</b>, named
 <code>Site 1 (47.0563, 8.4846) @ 1.5m AGL</code> — or
-<code>&mdash; LOS Floor</code> in LOS Floor mode, where the plugin then offers
+<code>&mdash; Minimum Visible Height</code> in Minimum Visible Height mode, where the plugin then offers
 to open the Altitude Explorer. See <a href="#results">Result layers</a>.</p>
 """
 
@@ -834,7 +835,7 @@ maximum in dBm. A raster without a usable range gets −140 to −40 dBm. Only
 pixels the engine left empty are transparent; 0&nbsp;dBm is drawn. The legend
 and Layer Properties → Symbology show the range in dBm. The GeoTIFF stores a
 byte per pixel with a scale/offset (dBm = value − 150), which QGIS applies.</li>
-<li><b>LOS Floor</b> — a continuous blue-to-red ramp over the altitude actually
+<li><b>Minimum Visible Height</b> — a continuous blue-to-red ramp over the altitude actually
 required: blue where a receiver at ground level already sees the transmitter,
 red where it must climb. The ramp spans the layer's own range (for a sea-level
 twin it starts at the valley floor, not at 0 m), and the never-visible sentinel
@@ -845,7 +846,7 @@ name; 255 means no site reaches that pixel.</li>
 the <code>alt_m</code> attribute; labels appear once you zoom in on a dense
 layer.</li>
 </ul>
-<p>QGIS applies the GeoTIFF's scale and offset, so a LOS Floor raster reads
+<p>QGIS applies the GeoTIFF's scale and offset, so a Minimum Visible Height raster reads
 in metres in the renderer, Identify, statistics and the Raster Calculator
 (values come in 0.5&nbsp;m steps). Reading the band directly with GDAL gives
 the raw counts of 0.5&nbsp;m: multiply by 0.5 (the GDAL scale) there.</p>
@@ -873,10 +874,10 @@ sidecar.</td></tr>
 
 _P2P = """
 <p>The <b>P2P Link</b> tab analyses a single link between two points. In
-<b>Line of Sight (LOS)</b> mode the endpoints are labelled <b>Site A:</b> and
+<b>Viewshed (LOS)</b> mode the endpoints are labelled <b>Site A:</b> and
 <b>Site B:</b>; in <b>Propagation</b> mode they become
 <b>Transmitter:</b> and <b>Receiver:</b> and the <b>Parameters</b> group
-appears. The tab is disabled in <b>LOS Floor</b> mode — a single link has no
+appears. The tab is disabled in <b>Minimum Visible Height</b> mode — a single link has no
 minimum-altitude surface.</p>
 
 <h3>Endpoints</h3>
@@ -1104,7 +1105,7 @@ the 360&deg; and P2P tabs (engine 0.4.3 or newer; an older engine is refused,
 because it would drop the pattern without a word). Gains are field (voltage)
 ratios, 1.0 in the main lobe, where the asset's ERP applies; a pattern whose
 peak is above 1 is divided by its peak. Elevation angles run from
-&minus;90&deg; to +90&deg;, positive above the horizon. LOS and LOS Floor use
+&minus;90&deg; to +90&deg;, positive above the horizon. LOS and Minimum Visible Height use
 no pattern. P2P on the CPU backend ignores patterns: Waveshed asks before
 running without one. <b>AZ Rotation</b> turns the azimuth pattern clockwise
 from north, in whole degrees, and is sent only with a pattern.</li>
@@ -1368,7 +1369,7 @@ retries) has no control. Binary discovery also honours the
 # ---------------------------------------------------------------------------
 
 _ALTITUDE_EXPLORER = """
-<p>A <b>LOS Floor</b> run answers coverage at every altitude at once. The
+<p>A <b>Minimum Visible Height</b> run answers coverage at every altitude at once. The
 <b>Altitude Explorer</b> — the dock opened from <b>Plugins &rarr; Waveshed
 &rarr; Altitude Explorer</b>, from the toolbar, or from the prompt after a LOS
 Floor run — is how you read that answer. It only re-styles layers, so every
@@ -1384,7 +1385,7 @@ gains line of sight to the transmitter, in counts of <b>0.5 m</b>. The value
 value.</p>
 
 <h3>Layers</h3>
-<p>The <b>Layers</b> group lists every LOS Floor raster in the project with a
+<p>The <b>Layers</b> group lists every Minimum Visible Height raster in the project with a
 tick box, and <b>All</b> / <b>None</b> / <b>Refresh</b>. Whatever
 is ticked is what the controls below drive; several sites can be driven
 together.</p>
@@ -1461,7 +1462,7 @@ this way, put the highest band on the layer's ceiling (Auto-pick does).</li>
 <ul>
 <li><b>Merge selected &rarr; best site</b> — across two or more selected
 layers, compute per pixel the <i>lowest</i> required altitude and which site
-provides it. You get a combined LOS Floor raster (drivable by the same bands)
+provides it. You get a combined Minimum Visible Height raster (drivable by the same bands)
 plus a categorical best-site map, both under <b>Waveshed &rarr; Best Site</b>.
 Ties go to the earlier site; pixels no site reaches are no-data. Inputs are
 resampled onto a shared grid with nearest-neighbour, so the 0.5 m quantisation
@@ -1514,7 +1515,7 @@ MIN_ALT ignore it)</td><td>10</td></tr>
 <tr><td><b>Output Directory</b></td><td>Folder</td><td>&mdash;</td></tr>
 </table>
 <p>It prepares terrain, runs <code>aether_core</code>, exports the GeoTIFF and
-adds it to <b>Waveshed &rarr; Coverage</b>. <b>MIN_ALT</b> is the LOS Floor
+adds it to <b>Waveshed &rarr; Coverage</b>. <b>MIN_ALT</b> is the Minimum Visible Height
 model. ITM parameters are not exposed here and take the engine defaults
 (&epsilon; 15, &sigma; 0.005 S/m, N 301, climate 5, horizontal polarization,
 confidence and reliability 0.50, FOUR_THIRDS).</p>
@@ -1604,13 +1605,13 @@ d &asymp; &radic;(2 k R h): a <b>5000 m AMSL</b> aircraft sees about
 <b>291 km</b> over a smooth earth. So at 300 km an airborne receiver is already
 past its own smooth-earth horizon, and whether it sees the transmitter depends
 entirely on the terrain in between.</p>
-<p>With <b>Real (k = 1)</b> (no refraction, the LOS and LOS Floor default) the
+<p>With <b>Real (k = 1)</b> (no refraction, the LOS and Minimum Visible Height default) the
 bulge is 4/3 of the values above and the same aircraft's smooth-earth horizon
 is about <b>252 km</b>.</p>
 <p><b>This is why distant massifs shadow far-field coverage.</b> At 300 km the
 line of sight is more than 5 km above the local ground at mid-path; a 4000 m
 range 150 km away still sits above it and cuts a shadow across everything
-behind. A LOS Floor map showing large unreachable areas beyond a mountain
+behind. A Minimum Visible Height map showing large unreachable areas beyond a mountain
 range, or requiring thousands of metres of altitude behind one, is correct
 physics — not an AGL/AMSL mix-up and not a terrain bug. A quick sanity check:
 switch the Altitude Explorer band to AMSL and compare the required altitude
@@ -1906,7 +1907,7 @@ model's validated range. Not surfaced by the engine in map mode, which is why
 the plugin checks the same conditions itself.</td></tr>
 <tr><td><b>LOS</b></td><td>Line of Sight — geometric visibility over the
 terrain surface, on an effective-earth curvature.</td></tr>
-<tr><td><b>LOS Floor</b></td><td>The lowest altitude at which a location first
+<tr><td><b>Minimum Visible Height</b></td><td>The lowest altitude at which a location first
 gains line of sight to the transmitter. The engine calls the model
 <code>MIN_ALT</code>.</td></tr>
 <tr><td><b>N-units</b></td><td>Units of atmospheric refractivity; the surface
@@ -1914,12 +1915,12 @@ value N<sub>0</sub> is typically 250&ndash;400, default 301.</td></tr>
 <tr><td><b>Pool / view</b></td><td>The terrain cache: the <i>pool</i> holds
 every tile built for a source, a <i>view</i> is the exact tile set one run
 hands the engine, linked from the pool.</td></tr>
-<tr><td><b>Sentinel</b></td><td>The value 65535 in a LOS Floor raster: never
+<tr><td><b>Sentinel</b></td><td>The value 65535 in a Minimum Visible Height raster: never
 visible, at any altitude.</td></tr>
 <tr><td><b>Terrarium / Terrain-RGB</b></td><td>The two RGB encodings of
 elevation in web tiles. They look identical as pixels; decoding one as the other
 puts terrain near -32000 m.</td></tr>
-<tr><td><b>Twin (sea-level twin)</b></td><td>A copy of a LOS Floor raster with
+<tr><td><b>Twin (sea-level twin)</b></td><td>A copy of a Minimum Visible Height raster with
 the terrain added, so its values are AMSL instead of AGL.</td></tr>
 <tr><td><b>Void</b></td><td>A terrain sample no source covered. Kept as void by
 the Map Converter; filled to 0 m in the view Site Analysis hands the
@@ -2018,7 +2019,7 @@ TOPICS: List[Topic] = [
           ("abt", "ingest", "tiles", "stack", "plan")),
     Topic("settings", "Settings", _SETTINGS,
           ("cache", "RAM", "VRAM", "connections", "binary directory")),
-    Topic("altitude-explorer", "LOS Floor and the Altitude Explorer",
+    Topic("altitude-explorer", "Minimum Visible Height and the Altitude Explorer",
           _ALTITUDE_EXPLORER,
           ("bands", "AMSL", "twin", "contours", "best site", "merge",
            "required altitude")),

@@ -3,13 +3,13 @@
 A coverage map is written at ``analysis.resolution_m`` over the whole range —
 also for an adaptive / custom range profile, whose coarse bands change the ray
 sampling, not the pixel size. So the raster grows with (range / pixel)²: 2 m
-out to 500 km is ~2·10¹¹ pixels, which LOS Floor (2 bytes/px) writes as ~390 GB.
+out to 500 km is ~2·10¹¹ pixels, which Minimum Visible Height (2 bytes/px) writes as ~390 GB.
 That run used to download its terrain for minutes and then die with "not
 enough space on the disk" two hours into the engine (2026-10-13).
 
 The figures mirror aether_core's writer (``solver.rs::output_tile_bytes``,
 ``io/tiled_buffer.rs``): 512 px tiles, written only where a pixel is in range
-(all-empty tiles are skipped), at 1 bit (LOS), 2 bytes (MIN_ALT / LOS Floor) or
+(all-empty tiles are skipped), at 1 bit (LOS), 2 bytes (MIN_ALT / Minimum Visible Height) or
 1 byte (SIMPLE_LOSS, ITM) per pixel. aether_core runs the same check itself;
 this one exists so the plugin can warn *before* the terrain download.
 

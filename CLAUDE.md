@@ -1382,7 +1382,7 @@ OpenFreeMap): sites share pool tiles, each gets its own view; pinned by
   and Processing call it off the GUI thread; never the approximate routes —
   the exporter's overviews carry no GDAL_NODATA), fallback −140…−40; source
   no-data off + user no-data the SINGLE value −150 (0 dBm draws; Layer
-  Properties OK collapses a range). LOS Floor stops, thresholds, bands and the
+  Properties OK collapses a range). Minimum Visible Height stops, thresholds, bands and the
   range estimate are metres (`min_alt.quantized_floor_m` / `quantized_above_m`);
   `altitude_to_raw` / `raw_to_altitude` only for GDAL arrays (best-site merge,
   AMSL twin, contours). Verify legends by grabbing a real `QgsLayerTreeView`,
@@ -1401,12 +1401,12 @@ OpenFreeMap): sites share pool tiles, each gets its own view; pinned by
   Radio climate 1–7. **Earth Radius Mode is NOT in it**: each tab's Analysis
   section shows it in every mode (owner: the curvature matters for LOS too):
   Real (k = 1) / 4/3 earth (owner, 2026-11-15). Default by family: LOS and
-  LOS Floor → REAL, Propagation (SIMPLE_LOSS, ITM; P2P likewise by its model)
+  Minimum Visible Height → REAL, Propagation (SIMPLE_LOSS, ITM; P2P likewise by its model)
   → FOUR_THIRDS; the user's pick is kept per family for the session (combo
   properties `waveshed_wanted_LOS` / `_RF`, set on `activated`;
   `apply_earth_radius_availability`, re-run on mode / model / backend
   changes). aether_core ≥ `binary_manager.EARTH_REAL_MIN_ENGINE` (0.5.2)
-  applies REAL everywhere (LOS, LOS Floor, SIMPLE, ITM; GPU and CPU); older
+  applies REAL everywhere (LOS, Minimum Visible Height, SIMPLE, ITM; GPU and CPU); older
   engines run it as 4/3 silently, so there Real is greyed out (tooltip names
   the version) and 4/3 is selected — the tabs read the cached
   `read_engine_version()`. ADVANCED (Doerry, CPU ITM only, k ≈ 1 today) is

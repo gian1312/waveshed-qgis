@@ -39,7 +39,7 @@ class AetherPlugin:
         self.toolbar.addAction(self.action_main)
         self.actions.append(self.action_main)
 
-        # Altitude Explorer dock toggle — drives LOS Floor result layers.
+        # Altitude Explorer dock toggle — drives Minimum Visible Height result layers.
         # Own icon (main icon + altitude bars) so the two toolbar buttons differ.
         explorer_icon_path = os.path.join(self.plugin_dir, "resources", "icon_explorer.png")
         explorer_icon = QIcon(explorer_icon_path) if os.path.exists(explorer_icon_path) else icon

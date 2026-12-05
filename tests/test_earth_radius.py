@@ -2,7 +2,7 @@
 2026-11-15: "default 1 in los, default 4/3 in rf mode").
 
 Pins: the two choices (ADVANCED behind ``EARTH_RADIUS_ADVANCED_ENABLED``),
-the default per family (LOS / LOS Floor → REAL, Propagation → FOUR_THIRDS),
+the default per family (LOS / Minimum Visible Height → REAL, Propagation → FOUR_THIRDS),
 the user's pick kept per family, the engine gate (``EARTH_REAL_MIN_ENGINE``:
 an older or unknown engine greys Real out and selects 4/3), and the
 ``propagation.earth_radius_mode`` the 360° and P2P tabs put in the job.

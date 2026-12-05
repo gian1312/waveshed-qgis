@@ -128,7 +128,7 @@ class TestResolutions(unittest.TestCase):
 
 
 class TestFeatureRename(unittest.TestCase):
-    """The MIN_ALT feature is shown to users as 'LOS Floor' (renamed from
+    """The MIN_ALT feature is shown to users as 'Minimum Visible Height' (renamed from
     'Minimum LOS Altitude' on 2026-09-21), but the engine wire value must stay
     'MIN_ALT'. Assert on source (the GUI modules pull in Qt classes the
     lightweight stubs do not provide)."""
@@ -143,7 +143,7 @@ class TestFeatureRename(unittest.TestCase):
 
     def test_mode_radio_uses_new_display_name(self):
         src = self._read("gui", "main_dialog.py")
-        self.assertIn('QRadioButton("LOS Floor")', src)
+        self.assertIn('QRadioButton("Minimum Visible Height")', src)
         self.assertNotIn('Minimum LOS Altitude', src)
         self.assertNotIn('QRadioButton("Min Altitude")', src)
 

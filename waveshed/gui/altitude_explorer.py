@@ -249,7 +249,7 @@ def _readout_text(
     # One ramp is one surface, so it can only speak one reference — the
     # selected altitude's. Saying which one is the whole documentation of that
     # rule the user ever sees.
-    full_ramp = (f"Showing the full LOS Floor ramp, measured "
+    full_ramp = (f"Showing the full Minimum Visible Height ramp, measured "
                  f"{reference_phrase(reference)}, on {layer_count} "
                  f"layer{plural}.{waiting}")
 
@@ -811,7 +811,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         layout.setContentsMargins(8, 8, 8, 8)
 
         intro = QLabel(
-            "Pick the altitudes you care about — every selected LOS Floor "
+            "Pick the altitudes you care about — every selected Minimum Visible Height "
             "layer shows where it reaches the transmitter at each of them, "
             "one colour per altitude. Each altitude is measured from the "
             "ground or from sea level, as you choose, and they can be on the "
@@ -979,7 +979,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         self.btn_merge.setToolTip(
             "Across the selected sites, compute the lowest required altitude at "
             "each location and which site provides it. Produces a combined "
-            "LOS Floor layer (drivable by the slider) plus a best-site map. "
+            "Minimum Visible Height layer (drivable by the slider) plus a best-site map. "
             "Always merged from the above-ground surfaces — taking the lowest "
             "of several and adding the terrain afterwards give the same "
             "answer — so the result is a new above-ground site layer."
@@ -1057,8 +1057,8 @@ class AltitudeExplorerDock(QgsDockWidget):
 
         if not candidates:
             self.lbl_readout.setText(
-                "No LOS Floor layers found. "
-                "Run a LOS Floor analysis first."
+                "No Minimum Visible Height layers found. "
+                "Run a Minimum Visible Height analysis first."
             )
             self._sync_band_editor()  # nothing to edit — grey the strip out
             return
@@ -1991,7 +1991,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         if len(self._checked_layers()) < 2:
             QMessageBox.information(
                 self, "Best-site merge",
-                "Tick at least two LOS Floor layers to merge.",
+                "Tick at least two Minimum Visible Height layers to merge.",
             )
             return
         # Deliberately the above-ground originals, whatever reference is on
@@ -2099,7 +2099,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         if not layers:
             QMessageBox.information(
                 self, "Contours",
-                "Tick at least one LOS Floor layer. Contours follow the "
+                "Tick at least one Minimum Visible Height layer. Contours follow the "
                 "reference of the altitude selected above "
                 f"({self._reference}), so a sea-level one needs its sea-level "
                 "view built first.",

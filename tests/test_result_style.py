@@ -1,5 +1,5 @@
 """Result styling in the units QGIS shows: dBm for SIMPLE_LOSS / ITM, metres
-for MIN_ALT (LOS Floor).
+for MIN_ALT (Minimum Visible Height).
 
 Logic tests on the conftest stubs: the QGIS classes are replaced by recording
 fakes, GDAL is real (the dBm range reads real GeoTIFFs written here with the
@@ -397,7 +397,7 @@ class TestDbmRange(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# MIN_ALT (LOS Floor) — metres
+# MIN_ALT (Minimum Visible Height) — metres
 # ---------------------------------------------------------------------------
 
 class TestEstimateAltitudeRange(unittest.TestCase):

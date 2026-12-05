@@ -246,8 +246,8 @@ class TestCoversTheUI:
 
     @pytest.mark.parametrize("label", [
         # Main dialog
-        "Analysis Mode:", "Line of Sight (LOS)", "<b>Propagation</b>",
-        "LOS Floor", "P2P Link", "Assets", "Map Converter", "Settings",
+        "Analysis Mode:", "Viewshed (LOS)", "<b>Propagation</b>",
+        "Minimum Visible Height", "P2P Link", "Assets", "Map Converter", "Settings",
         # Site analysis
         "Run Analysis", "Include buildings (OpenFreeMap)",
         "Earth Radius Mode:", "FOUR_THIRDS", "REAL", "AUTO", "GPU", "CPU",
@@ -297,12 +297,12 @@ class TestCoversTheUI:
             f"{needle!r} is missing from the {topic_anchor!r} topic")
 
     def test_min_alt_is_called_los_floor_in_prose(self):
-        """The UI renamed MIN_ALT to "LOS Floor"; the old name may only appear
+        """The UI renamed MIN_ALT to "Minimum Visible Height"; the old name may only appear
         as the engine's wire value, which the help says explicitly."""
         from waveshed.gui import main_dialog
 
-        assert main_dialog._MIN_ALT_TOOLTIP.startswith("LOS Floor map:")
-        assert HTML.count("LOS Floor") > HTML.count("MIN_ALT")
+        assert main_dialog._MIN_ALT_TOOLTIP.startswith("Minimum Visible Height map:")
+        assert HTML.count("Minimum Visible Height") > HTML.count("MIN_ALT")
         assert "Minimum LOS Altitude" not in HTML
 
     def test_antenna_floors_match_the_code(self):

@@ -931,7 +931,7 @@ class SiteAnalysisTab(QWidget):
         """Enable *row*'s AZ Rotation only when its asset has a pattern.
 
         A blank asset, an asset without pattern data, one that no longer
-        resolves, and the geometric modes (LOS / LOS Floor: no assets) leave
+        resolves, and the geometric modes (LOS / Minimum Visible Height: no assets) leave
         it disabled, with a tooltip saying why. The value is kept.
         """
         spin = self.sites_table.cellWidget(row, _COL_AZ_ROTATION)
@@ -993,7 +993,7 @@ class SiteAnalysisTab(QWidget):
         """Why a Propagation run must not start: rows whose Asset no longer
         resolves, or None.
 
-        Only Propagation mode ('LOSS') reads assets — LOS and LOS Floor
+        Only Propagation mode ('LOSS') reads assets — LOS and Minimum Visible Height
         ignore them. A blank Asset is allowed (433 MHz / 10 W, documented).
         Rows without a location or with Use unchecked are skipped by the
         run, so not judged.
@@ -1186,7 +1186,7 @@ class SiteAnalysisTab(QWidget):
         # Shown instead of the table in MIN_ALT mode, where a single run already
         # covers every altitude so per-altitude rows would only duplicate work.
         self.lbl_alt_min_alt_note = QLabel(
-            "LOS Floor mode computes the lowest line-of-sight "
+            "Minimum Visible Height mode computes the lowest line-of-sight "
             "altitude for every location in one pass — receiver altitudes are "
             "not needed here. Use the Altitude Explorer to view any altitude "
             "afterwards."
@@ -1324,7 +1324,7 @@ class SiteAnalysisTab(QWidget):
         layout.addRow("Backend:", self.combo_backend)
 
         # Earth Radius Mode — every mode: the curvature matters for LOS and
-        # LOS Floor as much as for ITM (gui/itm_params.py says what this
+        # Minimum Visible Height as much as for ITM (gui/itm_params.py says what this
         # engine version applies it to).
         # Real / 4/3, default by mode family; Real is greyed out on an engine
         # that cannot apply it (_update_earth_radius).
@@ -2396,7 +2396,7 @@ class SiteAnalysisTab(QWidget):
                 if mode == "LOSS":
                     # The asset's pattern goes to the engine inline
                     # (tx.az_pattern_data / el_pattern_data, peak 1);
-                    # Propagation mode only — LOS / LOS Floor send none.
+                    # Propagation mode only — LOS / Minimum Visible Height send none.
                     az_data, el_data = asset_patterns(asset, asset_name)
             # The rotation only travels with a pattern (job_builder._build_tx).
             az_rotation = (
@@ -2412,7 +2412,7 @@ class SiteAnalysisTab(QWidget):
                     display_name = (
                         f"{site_label} "
                         f"({tx_lat:.4f}, {tx_lon:.4f}) "
-                        f"— LOS Floor"
+                        f"— Minimum Visible Height"
                     )
                 else:
                     display_name = (
@@ -2616,7 +2616,7 @@ class SiteAnalysisTab(QWidget):
 
         # ---- Disk for the coverage rasters (before any terrain is fetched) ----
         # The raster is written at the chosen resolution over the whole range,
-        # also for Adaptive / Custom: 2 m to 500 km is ~370 GB for LOS Floor,
+        # also for Adaptive / Custom: 2 m to 500 km is ~370 GB for Minimum Visible Height,
         # which used to fail with "not enough space" deep into the engine run.
         problem, blocking = output_space_problem(
             [(name, params.model, params.max_range_km, params.resolution_m,
@@ -2991,7 +2991,7 @@ class SiteAnalysisTab(QWidget):
         if has_min_alt:
             reply = QMessageBox.question(
                 self, "Analysis Complete",
-                f"Completed {len(results)} LOS Floor job(s).\n"
+                f"Completed {len(results)} Minimum Visible Height job(s).\n"
                 f"{loaded_count} result(s) loaded into QGIS.\n\n"
                 "Open the Altitude Explorer to pick a preferred altitude and "
                 "see the reachable area live?",

@@ -6,10 +6,10 @@ beside it. The widgets, ranges, defaults and labels live here once; the
 defaults are the engine's (``job_builder.CoverageParams`` / ``P2PParams``).
 
 **Earth Radius Mode** is NOT in the group: the earth's curvature matters for
-LOS and LOS Floor as much as for ITM (owner, 2026-11-14), so each tab shows it
+LOS and Minimum Visible Height as much as for ITM (owner, 2026-11-14), so each tab shows it
 in its Analysis section in every mode (:func:`setup_earth_radius_combo`):
 Real (k = 1) or 4/3 earth (owner, 2026-11-15). The default depends on the
-mode family: LOS and LOS Floor start on Real, Propagation (SIMPLE_LOSS, ITM)
+mode family: LOS and Minimum Visible Height start on Real, Propagation (SIMPLE_LOSS, ITM)
 on 4/3; the user's pick is kept per family for the session
 (:func:`apply_earth_radius_availability`). aether_core
 ``binary_manager.EARTH_REAL_MIN_ENGINE`` (0.5.2) and newer apply REAL in every
@@ -40,7 +40,7 @@ EARTH_RADIUS_TIP = (
     "Earth-curvature model (horizon and diffraction geometry):\n"
     "Real (k = 1): the geometric earth, no refraction.\n"
     "4/3 earth: standard refraction.\n"
-    "LOS and LOS Floor start on Real, Propagation on 4/3; your pick is kept "
+    "LOS and Minimum Visible Height start on Real, Propagation on 4/3; your pick is kept "
     "for each."
 )
 
@@ -64,7 +64,7 @@ EARTH_RADIUS_DEFAULT = "FOUR_THIRDS"
 _EARTH_RADIUS_BY_LABEL = {label: value for label, value
                           in EARTH_RADIUS_CHOICES + (_ADVANCED_CHOICE,)}
 
-_ADVANCED_GEOMETRIC = ("LOS and LOS Floor are computed with the 4/3 earth "
+_ADVANCED_GEOMETRIC = ("LOS and Minimum Visible Height are computed with the 4/3 earth "
                        "whatever is chosen.")
 _ADVANCED_GPU = ("Applied by ITM on the CPU backend only: set Backend to CPU. "
                  "The GPU (also AUTO with a usable GPU) uses the 4/3 earth.")
@@ -79,7 +79,7 @@ def earth_radius_choices() -> tuple:
 
 
 def earth_radius_family(mode: str) -> str:
-    """``"LOS"`` for LOS and LOS Floor (``"LOS"``, ``"MIN_ALT"``), ``"RF"``
+    """``"LOS"`` for LOS and Minimum Visible Height (``"LOS"``, ``"MIN_ALT"``), ``"RF"``
     for Propagation (``"LOSS"``: SIMPLE_LOSS and ITM)."""
     return "LOS" if earth_radius_default(mode) == EARTH_REAL else "RF"
 

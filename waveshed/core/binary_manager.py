@@ -1452,7 +1452,7 @@ COARSE_RESOLUTION_MIN_ENGINE = "0.4.3"
 PATTERN_DATA_MIN_ENGINE = "0.4.3"
 
 #: First aether_core that applies ``propagation.earth_radius_mode: "REAL"``
-#: (k = 1) in LOS, LOS Floor, SIMPLE_LOSS and ITM, on GPU and CPU. Older
+#: (k = 1) in LOS, Minimum Visible Height, SIMPLE_LOSS and ITM, on GPU and CPU. Older
 #: engines run REAL as 4/3 without a warning, so the tabs grey Real out there
 #: (``gui/itm_params.earth_radius_unavailable``) and select 4/3.
 EARTH_REAL_MIN_ENGINE = "0.5.2"

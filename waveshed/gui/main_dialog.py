@@ -141,7 +141,7 @@ def _floor_table_heights(page: QWidget, rows: int = _TABLE_MIN_ROWS) -> None:
 
 
 _MIN_ALT_TOOLTIP = (
-    "LOS Floor map: for every location, the lowest altitude "
+    "Minimum Visible Height map: for every location, the lowest altitude "
     "(AGL) at which it first gains line-of-sight to the transmitter.\n"
     "One run answers coverage at *any* altitude — explore it live with "
     "the Altitude Explorer."
@@ -257,9 +257,9 @@ class AetherMainDialog(QDialog):
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Analysis Mode:"))
 
-        self.radio_los = QRadioButton("Line of Sight (LOS)")
+        self.radio_los = QRadioButton("Viewshed (LOS)")
         self.radio_loss = QRadioButton("Propagation")
-        self.radio_min_alt = QRadioButton("LOS Floor")
+        self.radio_min_alt = QRadioButton("Minimum Visible Height")
         self.radio_min_alt.setToolTip(_MIN_ALT_TOOLTIP)
         self.radio_los.setChecked(True)
 

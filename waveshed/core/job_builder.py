@@ -597,7 +597,7 @@ def _validate_antenna_heights(params: "CoverageParams | P2PParams") -> None:
 # ---------------------------------------------------------------------------
 
 #: Models whose result is pure geometry: no antenna pattern, no rotation is
-#: sent for them (LOS, LOS Floor). The engine would honour a pattern's nulls
+#: sent for them (LOS, Minimum Visible Height). The engine would honour a pattern's nulls
 #: in coverage LOS and ignore it in MIN_ALT; Waveshed sends none in either.
 GEOMETRIC_MODELS = ("LOS", "MIN_ALT")
 

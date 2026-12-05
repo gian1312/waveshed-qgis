@@ -2,7 +2,7 @@
 
 Pins: the job's ``tx.az_pattern_data`` / ``tx.el_pattern_data`` (floats,
 unchanged, peak 1) and ``tx.az_rotation`` (whole degrees, only with a
-pattern); Propagation mode only (LOS / LOS Floor send neither); every job a
+pattern); Propagation mode only (LOS / Minimum Visible Height send neither); every job a
 360° row produces (fixed, adaptive, multi-site, altitudes); the P2P tab
 (blank asset, unresolved asset, the CPU question); the engine gate
 (``PATTERN_DATA_MIN_ENGINE``); the Assets tab's ``.az`` / ``.el`` import /
