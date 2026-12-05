@@ -1437,6 +1437,64 @@ OpenFreeMap): sites share pool tiles, each gets its own view; pinned by
   source a receiver (measured: 4 links instead of 6). The user's file is never
   modified. `tests/test_p2p_batch_input.py`, `tests/test_processing_p2p.py`.
 
+## Sites, map picks, layer pickers, window (0.4.5, 2026-12-04)
+
+- **360° Use / Name** (`site_analysis_tab`, `_COL_USE` = 0, every other
+  column shifted): a checkable item whose text is the site name. Unchecked
+  rows are left out of `_build_jobs`, `_unresolved_asset_problem` and
+  `_profile_range_km`; the run refuses "No Checked Sites"; a second rubber
+  band draws them as grey rings; header click = check all / none. A row at
+  0/0 is "no location" (`_read_sites`). Location keeps ≥
+  `_LOCATION_MIN_WIDTH` 320 px (`_fit_location_column`, on the table
+  VIEWPORT's resize — the table's own comes first and lagged one resize);
+  below that the table scrolls sideways.
+- **Save / Load sites** (`core/site_io.py`, no GUI; `gui/site_io_dialog.py`).
+  Save: EPSG:4326 points, GeoPackage via OGR (layer `waveshed_sites`) or
+  CSV, fields `name, use, height_m, height_ref, asset, az_rotation_deg,
+  az_start_deg, az_end_deg, range_km` + `waveshed_sites` = 1. Assets travel
+  by NAME only. Load: any project vector layer or file, read through
+  `QgsVectorLayer` (CSV/TXT through the delimited-text provider: sniffed
+  delimiter, decimal comma, lat/lon or x/y with a CRS picker — the URI needs
+  LITERAL `delimiter=;` / `decimalPoint=,`, encoded ones gave invalid or
+  empty layers in 3.22); `SiteMapping` per target = field / fixed / default /
+  Z (height only, offered only when the layer type has Z, never chosen
+  automatically); units m/ft, km/m/mi; multipoints split; lines/polygons
+  only with "Use centroid"; per-row validation with the table's limits
+  (`site_io` constants, the spin boxes use them) and `height_floor_error`;
+  an asset not in the store (exact name) loads as none + warning; report
+  of skipped rows; > 200 sites asks; mapping remembered per source
+  (`waveshed/site_io/mapping/<md5>`). Only the first layer of a multi-layer
+  file is read. `tests/test_site_io.py`, `tests/test_site_io_real.py` (real
+  PyQGIS in a subprocess, skipped without).
+- **Map picks** (`gui/map_tools.py`): ONE `PickSession` for the 360° site,
+  P2P A/B and the Map Converter extent. Another map tool → paused (the
+  dialog stays minimized; Resume / Cancel in the message bar); Esc,
+  right-click, Cancel or closing the paused bar → dialog restored;
+  `plugin._open_main_dialog` ends any session and `showNormal()`s a
+  minimized dialog. Snapping via `canvas.snappingUtils().snapToMap` +
+  `QgsSnapIndicator`; pinch zoom in `gestureEvent` (QgsMapCanvas forwards
+  gestures to the active tool; wheel / Space / arrows work in any tool).
+  `tests/test_map_pick_session.py`.
+- **Layer pickers** (`gui/layer_picker.py`): `LayerPickerCombo` (360° / P2P
+  DEM) and `LayerPickerMapCombo` (Map Converter Add Layer) keep the combo as
+  the model of record and replace its popup with a filterable layer tree
+  (refilled on every open); duplicate names get " — group/path"; "◎
+  Selected" takes `iface.activeLayer()` and says why when it cannot.
+  `tests/test_layer_picker.py`.
+- **Window** (`main_dialog`): `_ScrollingTabs.addScrollTab` wraps 360°, P2P
+  and Map Converter (Settings scrolls inside its tab) in `_scroll_area`,
+  whose holder layout declares no height-for-width — otherwise QScrollArea
+  scrolls at the PREFERRED height; `indexOf` / `setCurrentWidget` /
+  `widget` speak in pages. Tables keep header + 2 rows; minimum 640×420.
+- **Contours** (`raster_tools.generate_contours(polygons=)`): filled bands
+  through GDAL `POLYGONIZE` on a level grid bracketed around the data
+  (GDAL 3.6 adds open bands outside the levels and writes a wrong min on the
+  lowest band), bounds rewritten from the max field. `tests/test_contour_bands.py`.
+- **Dev test data**: `deploy.py` launches QGIS with `--code
+  tools/dev_test_layers.py` (memory layers in "Waveshed test sites") and
+  `WAVESHED_TEST_FILES_DIR` = `tmp/test_sites` (gpkg / `;` CSV / TXT /
+  GeoJSON written, not loaded); `--no-test-layers` launches plain.
+
 ## Sensitive Files (DO NOT commit)
 
 - `api_private_key.bin` / `api_private_key.pem` - Ed25519 signing key (server-side only)
