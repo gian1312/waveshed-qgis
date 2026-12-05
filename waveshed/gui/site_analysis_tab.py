@@ -20,7 +20,7 @@ import subprocess
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from qgis.PyQt.QtCore import QThread, pyqtSignal, Qt
+from qgis.PyQt.QtCore import QEvent, QThread, pyqtSignal, Qt
 from qgis.PyQt.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -468,6 +468,13 @@ _COL_WIDTHS = {
 
 #: No column may shrink below this, however narrow the dialog gets.
 _COL_MIN_WIDTH = 70
+
+#: Location never goes below what its widgets need: two 130 px coordinate
+#: boxes + the 48 px Pick button + the container's margins and spacing
+#: (2+130+2+130+2+48+2 = 316). As a plain Stretch section it took the
+#: header-wide 70 px minimum and squeezed the boxes into each other; the
+#: table scrolls sideways instead (owner, 2026-12-05).
+_LOCATION_MIN_WIDTH = 320
 
 # Altitude table columns.
 _ALT_COLUMNS = ["Altitude (m)", "Reference"]
@@ -1122,7 +1129,32 @@ class SiteAnalysisTab(QWidget):
         header.setMinimumSectionSize(_COL_MIN_WIDTH)
         for col, width in _COL_WIDTHS.items():
             self.sites_table.setColumnWidth(col, width)
-        header.setSectionResizeMode(_COL_LOCATION, QHeaderView.ResizeMode.Stretch)
+        # Location absorbs the slack but never shrinks below its widgets
+        # (_fit_location_column, on every table resize and column hide).
+        self.sites_table.setColumnWidth(_COL_LOCATION, _LOCATION_MIN_WIDTH)
+        # The VIEWPORT's resize: the table's own arrives before its viewport
+        # has the new width, so every fit lagged one resize behind.
+        self.sites_table.viewport().installEventFilter(self)
+
+    def _fit_location_column(self) -> None:
+        """Give Location the table's free width, at least
+        :data:`_LOCATION_MIN_WIDTH` (the table scrolls sideways below it)."""
+        with contextlib.suppress(Exception):  # sizing is cosmetic
+            table = self.sites_table
+            others = sum(
+                table.columnWidth(col) for col in range(table.columnCount())
+                if col != _COL_LOCATION and not table.isColumnHidden(col)
+            )
+            free = table.viewport().width() - others
+            table.setColumnWidth(
+                _COL_LOCATION, max(_LOCATION_MIN_WIDTH, int(free)))
+
+    def eventFilter(self, obj, event):  # noqa: N802 — Qt override
+        table = getattr(self, "sites_table", None)
+        if table is not None and obj is table.viewport() and \
+                event.type() == QEvent.Type.Resize:
+            self._fit_location_column()
+        return super().eventFilter(obj, event)
 
     # -- Altitudes section -------------------------------------------------
 
@@ -1490,6 +1522,7 @@ class SiteAnalysisTab(QWidget):
         is_min_alt = mode == "MIN_ALT"
         self.sites_table.setColumnHidden(_COL_ASSET, is_geometric)
         self.sites_table.setColumnHidden(_COL_AZ_ROTATION, is_geometric)
+        self._fit_location_column()
         # In MIN_ALT mode the per-altitude table is replaced by an explanatory
         # note (the single run already spans all altitudes).
         self.alt_table.setVisible(not is_min_alt)
