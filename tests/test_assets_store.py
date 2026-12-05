@@ -251,7 +251,7 @@ class TestAssetsTab(_StoreCase):
     def test_rename_to_a_taken_name_is_refused_and_nothing_written(self):
         self.write("b.json", "B")
         tab = _asset_tab([self._loaded("a.json", "A")], editor_name="B")
-        with mock.patch.object(amt.QMessageBox, "warning") as warn:
+        with mock.patch.object(amt.plain_text, "warning") as warn:
             self.assertFalse(tab._on_save())
         self.assertIn('"B"', warn.call_args[0][2])
         self.assertEqual(self.files(), ["a.json", "b.json"])
@@ -264,8 +264,9 @@ class TestAssetsTab(_StoreCase):
         tab = _asset_tab([self._loaded("a.json", "A")], editor_name="B")
         with mock.patch.object(amt.QMessageBox, "question",
                                return_value=amt.QMessageBox.StandardButton.Save), \
-                mock.patch.object(amt.QMessageBox, "warning"):
+                mock.patch.object(amt.plain_text, "warning") as warn:
             self.assertFalse(tab._check_unsaved_changes())
+        self.assertIn('"B"', warn.call_args[0][2])
 
     def test_new_after_rename_does_not_overwrite(self):
         # The store holds "Yagi 14 el" in new_asset.json (an old rename);
@@ -300,7 +301,7 @@ class TestAssetsTab(_StoreCase):
         target = os.path.join(self.store, "copy.json")
         with mock.patch.object(amt.QFileDialog, "getSaveFileName", create=True,
                                return_value=(target, "")), \
-                mock.patch.object(amt.QMessageBox, "warning") as warn:
+                mock.patch.object(amt.plain_text, "warning") as warn:
             tab._on_save_as()
         self.assertEqual(self.files(), ["a.json"])
         self.assertIn("Name already used", warn.call_args[0][1])
@@ -419,9 +420,11 @@ class TestSiteTabAssets(unittest.TestCase):
         tab._selected_terrain_dir = lambda: "/t"
         tab.line_output_dir = mock.Mock(text=lambda: "/out")
         tab._refresh_asset_cache = lambda: None
+        warn = mock.Mock()  # both box routes (asset names go through plain_text)
         with mock.patch.object(sat, "save_output_dir"), \
                 mock.patch.object(sat, "setup_warning", return_value=""), \
-                mock.patch.object(sat.QMessageBox, "warning") as warn:
+                mock.patch.object(sat.QMessageBox, "warning", new=warn), \
+                mock.patch.object(sat.plain_text, "warning", new=warn):
             tab._on_run()
         self.assertEqual(warn.call_args[0][1], "Asset not found")
         self.assertIn('"Gone"', warn.call_args[0][2])

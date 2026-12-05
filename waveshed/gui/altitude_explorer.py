@@ -106,6 +106,7 @@ from ..core.result_loader import (
     load_best_site_result,
     load_contour_result,
 )
+from . import plain_text
 
 TAG = "Waveshed"
 
@@ -393,7 +394,7 @@ class _TerrainSourceDialog(QDialog):
             return
         layer = self.combo.currentLayer()
         if layer is not None:
-            QMessageBox.warning(
+            plain_text.warning(  # layer name on the first line
                 self, "Elevation data",
                 f"'{layer.name()}' is not a file on disk, so it cannot be read "
                 "directly. Tiled or remote elevation layers need to be saved "
@@ -1289,6 +1290,7 @@ class AltitudeExplorerDock(QgsDockWidget):
             "Building the sea-level view…", "Cancel", 0, 100, self,
         )
         progress.setWindowTitle("Sea-level altitudes")
+        plain_text.set_plain_progress(progress)  # labels name layers
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
@@ -1971,7 +1973,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         for layer in (self._checked_layers() if layers is None else layers):
             src = layer.source().split("|")[0]
             if not os.path.isfile(src):
-                QMessageBox.warning(
+                plain_text.warning(  # layer name on the first line
                     self, "Waveshed",
                     f"Layer '{layer.name()}' is not a file on disk, so it "
                     "cannot be processed. Re-run the analysis to a file first.",
@@ -2015,6 +2017,7 @@ class AltitudeExplorerDock(QgsDockWidget):
             0, 0, self,
         )
         progress.setWindowTitle("Best-site merge")
+        plain_text.set_plain_progress(progress)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
@@ -2054,7 +2057,7 @@ class AltitudeExplorerDock(QgsDockWidget):
             site_layer = load_best_site_result(out_site, labels, "Best site")
             add_layer_to_project(site_layer, GROUP_MERGE)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(
+            plain_text.warning(  # names layers and files
                 self, "Best-site merge",
                 f"Merged, but the result could not be loaded: {exc}",
             )
@@ -2074,7 +2077,7 @@ class AltitudeExplorerDock(QgsDockWidget):
         QgsMessageLog.logMessage(
             f"Best-site merge failed: {error}", TAG, Qgis.MessageLevel.Critical,
         )
-        QMessageBox.critical(self, "Best-site merge failed", error)
+        plain_text.critical(self, "Best-site merge failed", error)  # GDAL, layers
 
     def _on_merge_canceled(self) -> None:
         self._close_merge()
@@ -2133,6 +2136,7 @@ class AltitudeExplorerDock(QgsDockWidget):
             "Generating iso-altitude contours…", "Cancel", 0, 100, self,
         )
         progress.setWindowTitle("Iso-altitude contours")
+        plain_text.set_plain_progress(progress)  # labels name layers
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
@@ -2242,7 +2246,7 @@ class AltitudeExplorerDock(QgsDockWidget):
                 "Waveshed", "Contour generation cancelled.",
             )
         elif errors:
-            QMessageBox.critical(
+            plain_text.critical(  # each error names its layer
                 self, "Contours failed", "\n".join(errors),
             )
 

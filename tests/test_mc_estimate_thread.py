@@ -346,7 +346,7 @@ class FailuresAreWarnings(_Base):
         log.assert_called_once_with("disk estimate failed: kaboom", mct.TAG,
                                     mct.Qgis.MessageLevel.Warning)
         self.assertEqual(self.tab._lbl_estimate.text,
-                         "Estimate failed: kaboom")
+                         mct.plain_text.rich_escaped("Estimate failed: kaboom"))
 
     def test_the_thread_survives_anything(self):
         with mock.patch.object(mct, "_run_estimate",
@@ -358,7 +358,7 @@ class FailuresAreWarnings(_Base):
         log.assert_called_once_with("disk estimate failed: MemoryError",
                                     mct.TAG, mct.Qgis.MessageLevel.Warning)
         self.assertEqual(self.tab._lbl_estimate.text,
-                         "Estimate failed: MemoryError")
+                         mct.plain_text.rich_escaped("Estimate failed: MemoryError"))
         self.assertIsNone(self.tab._est_running)
 
     def test_the_inline_run_reports_like_the_thread(self):
@@ -374,13 +374,13 @@ class FailuresAreWarnings(_Base):
                          ["disk estimate failed: kaboom",
                           "disk estimate failed: disk gone"])
         self.assertEqual(self.tab._lbl_estimate.text,
-                         "Estimate failed: kaboom")
+                         mct.plain_text.rich_escaped("Estimate failed: kaboom"))
         with mock.patch.object(mct, "_run_estimate",
                                side_effect=KeyError("x")), self._log():
             self.tab._update_estimate()
             self.tab.flush_estimate()
         self.assertEqual(self.tab._lbl_estimate.text,
-                         "Estimate failed: 'x'")
+                         mct.plain_text.rich_escaped("Estimate failed: 'x'"))
 
 
 class PlainInputsAndTheLock(_Base):

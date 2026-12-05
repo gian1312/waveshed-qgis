@@ -26,7 +26,6 @@ from qgis.PyQt.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSpinBox,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +33,9 @@ from qgis.core import Qgis, QgsMessageLog, QgsSettings
 
 from ..core import api_key, binary_manager, eula, terrain_index
 from ..core.attribution import attribution_lines
+from ..core.untrusted import html_text, is_https_url
+from . import plain_text
+from .plain_text import SafeTextBrowser, open_https_link, set_plain
 
 
 # ---------------------------------------------------------------------------
@@ -680,7 +682,7 @@ class SettingsDialog(QDialog):
     def _on_update_err(self, error: str) -> None:
         self._btn_check_update.setEnabled(True)
         self._refresh_engine_version()
-        QMessageBox.warning(self, "Update check failed", error)
+        plain_text.warning(self, "Update check failed", error)
 
     def _refresh_engine_version(self, installed: object = None, probed: bool = False) -> None:
         """Show "installed X / available Y" for the configured engine dir.
@@ -731,7 +733,7 @@ class SettingsDialog(QDialog):
 
         # Advisory: the engine release may want a newer plugin. Allow proceeding.
         if binary_manager.is_plugin_outdated(manifest.get("min_plugin_version")):
-            QMessageBox.warning(
+            plain_text.warning(  # manifest text
                 self, "Plugin update recommended",
                 f"This Aether engine release recommends Waveshed plugin "
                 f"{manifest.get('min_plugin_version')} or newer. You can "
@@ -772,14 +774,16 @@ class SettingsDialog(QDialog):
         dlg.resize(680, 640)
         vbox = QVBoxLayout(dlg)
 
+        # version / text_version come from the manifest and the fetched
+        # EULA: escaped, the label is rich text (core/untrusted.py).
         msg = QLabel(
             f"Waveshed will download the proprietary <b>Aether engine "
-            f"(version {version})</b> from waveshed.io.<br><br>"
+            f"(version {html_text(version)})</b> from waveshed.io.<br><br>"
             f"The Aether engine is closed-source software, separate from this "
             f"GPL-licensed plugin, and is provided under its own End User "
             f"License Agreement (EULA). By choosing <b>Accept &amp; Download</b> "
             f"you agree to that EULA"
-            + (f" (version {text_version})." if text_version else ".")
+            + (f" (version {html_text(text_version)})." if text_version else ".")
         )
         msg.setWordWrap(True)
         msg.setTextFormat(Qt.TextFormat.RichText)
@@ -800,13 +804,16 @@ class SettingsDialog(QDialog):
                 f"{eula.SUMMARY_EULA_VERSION}; the full text below is version "
                 f"{text_version} and governs."
             )
+            set_plain(note)
             note.setWordWrap(True)
             note.setStyleSheet("color: #b35900;")
             vbox.addWidget(note)
 
         if eula_text:
-            full = QTextBrowser()
-            full.setOpenExternalLinks(True)
+            # Remote document: loads no image or other resource (a
+            # //host/share source would be an SMB connection on Windows) and
+            # opens only https links, in the OS browser.
+            full = SafeTextBrowser()
             if hasattr(full, "setMarkdown"):
                 full.setMarkdown(eula_text)
             else:
@@ -822,10 +829,12 @@ class SettingsDialog(QDialog):
             missing.setStyleSheet("color: #b35900;")
             vbox.addWidget(missing)
 
-        if eula_url:
-            link = QLabel(f'<a href="{eula_url}">Open the Aether engine EULA in your browser</a>')
+        if eula_url and is_https_url(eula_url):
+            link = QLabel(f'<a href="{html_text(eula_url)}">Open the Aether '
+                          'engine EULA in your browser</a>')
             link.setTextFormat(Qt.TextFormat.RichText)
-            link.setOpenExternalLinks(True)
+            link.setOpenExternalLinks(False)
+            link.linkActivated.connect(open_https_link)
             vbox.addWidget(link)
 
         buttons = QDialogButtonBox()
@@ -857,7 +866,7 @@ class SettingsDialog(QDialog):
         self._download_progress.setVisible(False)
         self._btn_download.setEnabled(True)
         self._refresh_binary_status()
-        QMessageBox.critical(self, "Download Failed", error)
+        plain_text.critical(self, "Download Failed", error)
 
     def _refresh_binary_status(self, background: bool = False) -> None:
         """Update the binary-status and prerequisites labels.
@@ -1013,7 +1022,7 @@ class SettingsDialog(QDialog):
         # Preserves read_machine_fingerprint's clear messages (incl. the
         # "engine too old" path) — they arrive here as the error string.
         self._restore_fingerprint_button()
-        QMessageBox.critical(
+        plain_text.critical(  # engine output
             self,
             "Could not read machine fingerprint",
             f"Failed to read this machine's fingerprint:\n\n{error}",

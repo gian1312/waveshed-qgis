@@ -122,7 +122,7 @@ from ..core import abt_index
 from ..core import range_profile as rp
 from ..core import site_io
 from ..core import terrain_index
-from . import layer_picker
+from . import layer_picker, plain_text
 from . import terrain_dirs
 from . import terrain_folder_scan
 from .engine_notices import setup_title, show_run_error
@@ -1053,6 +1053,7 @@ class SiteAnalysisTab(QWidget):
         main_layout.addWidget(self.progress_bar)
 
         self.status_label = QLabel("")
+        plain_text.set_plain(self.status_label)  # worker status: names, files
         self.status_label.setVisible(False)
         main_layout.addWidget(self.status_label)
 
@@ -1224,6 +1225,7 @@ class SiteAnalysisTab(QWidget):
 
         # Source info (read-only)
         self.lbl_dem_info = QLabel("")
+        plain_text.set_plain(self.lbl_dem_info)  # layer source details
         self.lbl_dem_info.setStyleSheet("color: gray; font-size: 11px;")
         layout.addRow("", self.lbl_dem_info)
 
@@ -1831,8 +1833,8 @@ class SiteAnalysisTab(QWidget):
         if dlg.add_to_project():
             problem = site_io_dialog.add_saved_layer(path)
             if problem:
-                QMessageBox.warning(self, "Save sites",
-                                    f"Saved, but not added to the project: {problem}")
+                plain_text.warning(self, "Save sites",
+                                   f"Saved, but not added to the project: {problem}")
         with contextlib.suppress(Exception):  # no bar (tests, headless)
             self.iface.messageBar().pushMessage(
                 "Waveshed", msg, Qgis.MessageLevel.Success, 6)
@@ -2528,7 +2530,7 @@ class SiteAnalysisTab(QWidget):
         # as the terrain source — elevation data is required.
         if dem_layer is not None:
             warn = dem_layer_warning(dem_layer)
-            if warn and QMessageBox.warning(
+            if warn and plain_text.warning(  # names the layer
                 self, "Not a DEM?", warn + "\n\nUse it anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
@@ -2563,12 +2565,12 @@ class SiteAnalysisTab(QWidget):
         except UnresolvedAssetError as exc:
             # A row whose asset was renamed or deleted must not run on the
             # 433 MHz / 10 W fallback without a word.
-            QMessageBox.warning(self, "Asset not found", str(exc))
+            plain_text.warning(self, "Asset not found", str(exc))  # asset names
             return
         except PatternDataError as exc:
             # An asset whose pattern data is not [angle, gain] numbers.
-            QMessageBox.warning(self, "Antenna pattern unreadable",
-                                f"{exc}\n\nFix the pattern in the Assets tab.")
+            plain_text.warning(self, "Antenna pattern unreadable",
+                               f"{exc}\n\nFix the pattern in the Assets tab.")
             return
         if not jobs:
             QMessageBox.warning(
@@ -2590,7 +2592,7 @@ class SiteAnalysisTab(QWidget):
             if msg is not None
         ]
         if height_errors:
-            QMessageBox.critical(
+            plain_text.critical(  # site names (loaded sites files)
                 self, f"Antenna below the {MIN_ANTENNA_AGL_M:.1f} m minimum",
                 "\n\n".join(dict.fromkeys(height_errors)),
             )
@@ -2702,8 +2704,8 @@ class SiteAnalysisTab(QWidget):
                 try:
                     scan = terrain_folder_scan.scan_folder(self, terrain_dir)
                 except RuntimeError as exc:
-                    QMessageBox.critical(self, "Terrain folder could not be "
-                                         "read", str(exc))
+                    plain_text.critical(self, "Terrain folder could not be "
+                                        "read", str(exc))
                     return
                 if scan is None:
                     return
@@ -2743,7 +2745,7 @@ class SiteAnalysisTab(QWidget):
                 checked["extra"] or (None, None, [], None, None))
             if priced is not None:
                 totals = priced
-            if cov and QMessageBox.warning(
+            if cov and plain_text.warning(  # file and layer names
                 self, "Incomplete terrain coverage", cov + "\n\nRun anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,

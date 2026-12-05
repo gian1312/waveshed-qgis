@@ -389,7 +389,7 @@ class UseSelectedMapLayer(unittest.TestCase):
         with mock.patch.object(lp, "QToolTip"):
             tab._on_use_selected_layer()
         tab.iface.messageBar.return_value.pushWarning.assert_called_once_with(
-            "Waveshed", lp.NO_SELECTION_MESSAGE)
+            "Waveshed", lp.rich_escaped(lp.NO_SELECTION_MESSAGE))
         self.assertEqual(logged, [lp.NO_SELECTION_MESSAGE])
 
 

@@ -1549,6 +1549,26 @@ key lives in the AETHER vendor keys / CI secrets, never here.
   `# pragma: allowlist secret`, which the AETHER release GUI's key rewrite
   emits (`python/pipeline/core.py` `_KEY_LINE_PRAGMA`). Never ship `.bandit`
   or `.secrets.baseline`. Check with `python3 tools/qgis_scan.py`.
+- **Untrusted text and URLs (NTLM, 2026-12-05).** On Windows an
+  `<img src="//host/share/x">` rendered by Qt rich text, or a
+  `file://host/share` URL, is an SMB connection that sends the user's NTLM
+  credentials. Text the user did not type (CSV / GeoPackage contents, layer
+  names, file and zip-member names, engine output, manifest / EULA /
+  TileJSON fields, errors quoting them) goes through `gui/plain_text.py`:
+  `warning` / `critical` / `information` / `question` instead of the
+  `QMessageBox` static helpers (same return value), `set_plain` /
+  `plain_label` / `set_plain_box` (informative text too) /
+  `set_plain_progress` for labels and dialogs, `rich_escaped` for sinks that
+  are always rich (tooltips, the QGIS message bar), `PlainTextLog` instead
+  of `QTextEdit.append`, `SafeTextBrowser` for remote documents (images
+  removed — at 125 %+ display scaling Qt stats `<src>@2x.png` before it
+  asks `loadResource`, strace-measured —, every resource a transparent
+  pixel, only https links, opened by the OS). Qt renders AutoText as rich
+  only when a known tag appears on its FIRST line, so a constant first line
+  keeps a box plain. A URL from remote data is fetched or opened only when
+  `core/untrusted.is_https_url`. Pinned by `tests/test_untrusted.py` and the
+  real-Qt `tests/test_untrusted_text_real.py` (inotify; runs where PyQGIS
+  is installed, skipped elsewhere).
 - No external pip dependencies beyond what QGIS provides (PyQt5, osgeo/GDAL, numpy).
   There are no exceptions — `core/api_key.py` validates keys structurally
   (Base58 charset + payload length) with the standard library alone; the

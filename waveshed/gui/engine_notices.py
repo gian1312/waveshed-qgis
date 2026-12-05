@@ -10,11 +10,12 @@ from __future__ import annotations
 import threading
 from typing import Callable, List, Optional, Tuple
 
-from qgis.PyQt.QtCore import QThread, QTimer, pyqtSignal
+from qgis.PyQt.QtCore import Qt, QThread, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import QCheckBox, QMessageBox, QPushButton
 from qgis.core import Qgis, QgsMessageLog, QgsSettings
 
 from ..core import api_key, binary_manager
+from ..core.untrusted import html_text
 
 #: Callable[[bool], None] — open Settings; True also starts the download flow.
 OpenSettings = Callable[[bool], None]
@@ -100,8 +101,11 @@ class EngineNotices:
             return
         binary_manager.mark_update_notified(info.available)
         installed = info.installed or "an unknown version"
+        # The message bar renders HTML; the versions are manifest / engine
+        # output, so escaped.
         self._push(
-            f"Aether engine {info.available} is available (installed: {installed}).",
+            f"Aether engine {html_text(info.available)} is available "
+            f"(installed: {html_text(installed)}).",
             [("Update", lambda: self._open_settings(True))],
         )
 
@@ -177,6 +181,9 @@ def show_run_error(parent, title: str, message: str) -> None:
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Critical)
     box.setWindowTitle(title)
+    # Plain text: the message carries engine output, file and layer names —
+    # as AutoText an <img src=//host/share/…> in them would be fetched.
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setText(summary)
     if details:
         box.setDetailedText(details)
@@ -233,6 +240,7 @@ def show_setup_dialog(parent) -> bool:
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Information)
     box.setWindowTitle("Set up Waveshed")
+    box.setTextFormat(Qt.TextFormat.PlainText)  # paths, environment
     box.setText(summary)
     if details:
         box.setDetailedText(details)

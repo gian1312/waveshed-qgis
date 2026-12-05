@@ -34,6 +34,7 @@ from qgis.PyQt.QtCore import QThread, Qt, pyqtSignal
 from qgis.PyQt.QtWidgets import QInputDialog, QMessageBox, QProgressDialog
 
 from ..core import terrain_index
+from . import plain_text
 
 
 def _log(msg: str) -> None:
@@ -304,6 +305,8 @@ def confirm_problem_files(parent: Any, folder: str,
     box.setDetailedText("\n".join(
         f"{terrain_index.display_path(p, folder)} — {reason}"
         for p, _k, reason in problems))
+    # File names (zip members can hold any text) and GDAL reasons.
+    plain_text.set_plain_box(box)
     btn_skip = box.addButton(f"Skip {len(problems)} file(s)",
                              QMessageBox.ButtonRole.AcceptRole)
     btn_use = None
@@ -383,6 +386,7 @@ def ask_crs_for_files(parent: Any, folder: str, paths: List[str],
         "— a wrong guess places terrain kilometres off. "
         + (f"The other files in the folder are in {suggestion}."
            if suggestion else ""))
+    plain_text.set_plain_box(box)  # file names (zip members: any text)
     btn_all = None
     if suggestion:
         btn_all = box.addButton(f"Use {suggestion} for all",
@@ -439,7 +443,7 @@ def resolve_folder_problems(parent: Any, folder: str, index: Any,
             misfit = [p for p, crs in got.items()
                       if terrain_index.with_crs(index.entries[p], crs) is None]
             if misfit:
-                QMessageBox.warning(
+                plain_text.warning(
                     parent, "CRS does not fit",
                     f"The assigned CRS does not fit {len(misfit)} file(s) — "
                     "their coordinates lie outside it — so they are skipped:"

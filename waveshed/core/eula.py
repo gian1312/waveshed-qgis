@@ -24,6 +24,8 @@ from typing import Optional, Tuple
 
 from qgis.core import Qgis, QgsMessageLog, QgsSettings
 
+from .untrusted import require_https
+
 TAG = "Waveshed"
 
 #: Where the canonical EULA is published (also the manifest's ``eula_url``).
@@ -93,6 +95,12 @@ def fetch_eula_text(url: str = EULA_URL) -> str:
     Raises :class:`RuntimeError` on a network error or an empty/undecodable
     body, so the caller can fall back to the link.
     """
+    # The URL may come from the manifest: https only (the Qt network stack
+    # also reads file: URLs — file://host/share is SMB, NTLM, on Windows).
+    try:
+        require_https(url, "The EULA URL")
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     from qgis.core import QgsBlockingNetworkRequest
     from qgis.PyQt.QtCore import QUrl
     from qgis.PyQt.QtNetwork import QNetworkRequest

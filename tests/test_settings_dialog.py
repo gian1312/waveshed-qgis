@@ -133,7 +133,9 @@ class TestFingerprintButtonToggle(unittest.TestCase):
         dlg = self._dialog_with_button()
         dlg._btn_fingerprint.setEnabled(False)
         dlg._btn_fingerprint.setText("Reading…")
-        dlg._on_fingerprint_err("engine too old for --fingerprint")
+        with mock.patch.object(sd.plain_text, "critical") as box:
+            dlg._on_fingerprint_err("engine too old for --fingerprint")
+        self.assertIn("engine too old", box.call_args[0][2])
         self.assertTrue(dlg._btn_fingerprint.enabled)
         self.assertEqual(dlg._btn_fingerprint.text_value, "Show machine fingerprint")
 

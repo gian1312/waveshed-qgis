@@ -43,7 +43,6 @@ from qgis.PyQt.QtWidgets import (
     QProgressBar,
     QPushButton,
     QTabWidget,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -112,7 +111,7 @@ from .itm_params import (
 from .output_dir import P2P_OUTPUT_DIR_KEY, bind_output_dir, save_output_dir
 from .map_tools import activate_point_capture
 from .plotting import XYPlotWidget
-from . import layer_picker
+from . import layer_picker, plain_text
 from . import terrain_dirs
 from . import terrain_folder_scan
 
@@ -1086,9 +1085,9 @@ class P2PTab(QWidget):
                 Qgis.MessageLevel.Warning)
             return
         if self._site_a_height_touched:
-            spin.setToolTip(
+            spin.setToolTip(plain_text.rich_escaped(  # mode: asset file
                 f"Your height is kept. The asset's default is {height:g} m "
-                f"{mode}.")
+                f"{mode}."))
             QgsMessageLog.logMessage(
                 f"P2P: Site A height kept as typed ({spin.value():g} m "
                 f"{combo.currentText()}); the asset's default is {height:g} m "
@@ -1361,7 +1360,9 @@ class P2PTab(QWidget):
         # ---- Results area ----
         results_group = QGroupBox("Results")
         results_layout = QVBoxLayout(results_group)
-        self.result_area = QTextEdit()
+        # Engine messages and result rows (batch names from a CSV): a plain
+        # log — QTextEdit.append renders a line that looks like HTML.
+        self.result_area = plain_text.PlainTextLog()
         self.result_area.setReadOnly(True)
         results_layout.addWidget(self.result_area)
         main_layout.addWidget(results_group)
@@ -1959,7 +1960,7 @@ class P2PTab(QWidget):
             try:
                 scan = terrain_folder_scan.scan_folder(self, terrain_dir)
             except RuntimeError as exc:
-                QMessageBox.critical(self, "Terrain folder could not be read", str(exc))
+                plain_text.critical(self, "Terrain folder could not be read", str(exc))
                 return False
             if scan is None:
                 return False
@@ -1980,7 +1981,7 @@ class P2PTab(QWidget):
             if checked is None:
                 return False
             cov = checked["extra"]
-            return not cov or QMessageBox.warning(
+            return not cov or plain_text.warning(  # file names
                 self, "Incomplete terrain coverage", cov + "\n\nRun anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
@@ -2070,7 +2071,7 @@ class P2PTab(QWidget):
             try:
                 batch_entries = read_batch_links(batch_csv)
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(
+                plain_text.warning(  # quotes the CSV's cells
                     self, "Batch CSV refused",
                     f"{exc}\n\nFile: {batch_csv}\n\nFormat:\n{BATCH_FORMAT_TIP}")
                 return
@@ -2090,7 +2091,7 @@ class P2PTab(QWidget):
         # Guard against a basemap/imagery layer (e.g. OpenStreetMap) being
         # used as the terrain source — elevation data is required.
         warn = dem_layer_warning(dem_layer) if dem_layer is not None else None
-        if warn and QMessageBox.warning(
+        if warn and plain_text.warning(  # names the layer
             self, "Not a DEM?", warn + "\n\nUse it anyway?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -2102,7 +2103,7 @@ class P2PTab(QWidget):
         try:
             params = self._collect_params(batch_entries)
         except P2PAssetError as exc:
-            QMessageBox.warning(self, exc.title, str(exc))
+            plain_text.warning(self, exc.title, str(exc))  # asset names
             return
 
         # ---- The CPU backend computes P2P without the pattern ----
@@ -2130,7 +2131,7 @@ class P2PTab(QWidget):
             try:
                 batch_file = write_engine_batch_csv(batch_entries)
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(
+                plain_text.warning(
                     self, "Batch CSV refused", f"{exc}\n\nFile: {user_csv}")
                 return
             QgsMessageLog.logMessage(

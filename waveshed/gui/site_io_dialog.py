@@ -42,7 +42,7 @@ from qgis.core import (
 )
 
 from ..core import site_io
-from . import layer_picker
+from . import layer_picker, plain_text
 
 #: QgsSettings keys.
 LAST_DIR_KEY = "waveshed/site_io/last_dir"
@@ -303,7 +303,10 @@ class LoadSitesDialog(QDialog):
             "Lines and polygons are refused unless ticked; then each feature "
             "becomes one site at its centroid.")
         sl.addWidget(self.chk_centroid)
-        self.lbl_source = QLabel("")
+        # Shows CSV header names, layer CRS text and read errors — file
+        # content, so plain text (an <img src=//host/share/…> header would
+        # otherwise be fetched as soon as the file is chosen).
+        self.lbl_source = plain_text.plain_label("")
         self.lbl_source.setWordWrap(True)
         sl.addWidget(self.lbl_source)
         lay.addWidget(src)
@@ -583,11 +586,11 @@ class LoadSitesDialog(QDialog):
     def _on_accept(self) -> None:
         res = self._read(None)
         if res.error:
-            QMessageBox.warning(self, "Load sites", res.error)
+            plain_text.warning(self, "Load sites", res.error)
             return
         if not res.records:
-            QMessageBox.warning(self, "Load sites",
-                                "No site can be loaded.\n\n" + site_io.format_report(res))
+            plain_text.warning(self, "Load sites",
+                               "No site can be loaded.\n\n" + site_io.format_report(res))
             return
         n = len(res.records)
         if n > site_io.LARGE_LOAD and QMessageBox.question(
@@ -611,9 +614,9 @@ def show_load_report(parent, result: site_io.LoadResult) -> None:
     """The end-of-load report: "N loaded, M skipped" + reasons."""
     text = site_io.format_report(result)
     if result.skipped or result.warnings:
-        QMessageBox.warning(parent, "Sites loaded", text)
+        plain_text.warning(parent, "Sites loaded", text)
     else:
-        QMessageBox.information(parent, "Sites loaded", text)
+        plain_text.information(parent, "Sites loaded", text)
 
 
 __all__ = ["SaveSitesDialog", "LoadSitesDialog", "add_saved_layer",

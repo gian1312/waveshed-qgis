@@ -166,8 +166,12 @@ class OfmServer:
                  terrain: Optional[Callable[[int, int, int], bytes]] = None,
                  tilejson_status: int = 200,
                  tilejson_delay_s: float = 0.0,
-                 drop_idle: bool = False) -> None:
+                 drop_idle: bool = False,
+                 tilejson_tiles: Optional[List[str]] = None) -> None:
         self.tiles = dict(tiles or {})
+        #: ``tiles`` of the TileJSON answer instead of :attr:`template`
+        #: (a hostile TileJSON for the https-only tests).
+        self.tilejson_tiles = tilejson_tiles
         self.default = default
         self.fail = dict(fail or {})
         self.fail_times = fail_times
@@ -247,7 +251,10 @@ class OfmServer:
                         self._send(outer.tilejson_status, b"down",
                                    "text/plain")
                         return
-                    doc = {"tilejson": "3.0.0", "tiles": [outer.template],
+                    tiles = (outer.tilejson_tiles
+                             if outer.tilejson_tiles is not None
+                             else [outer.template])
+                    doc = {"tilejson": "3.0.0", "tiles": tiles,
                            "maxzoom": 14}
                     self._send(200, json.dumps(doc).encode(),
                                "application/json")
@@ -304,8 +311,18 @@ class OfmServer:
         self._server = Server(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever,
                          daemon=True).start()
+        # The plugin fetches tile URLs over https only; this stand-in speaks
+        # plain http on 127.0.0.1, so http is allowed while it runs (and
+        # only then — the https-only tests run outside a server or with a
+        # hostile scheme no setting allows). Set once the server is up, so a
+        # failed start cannot leave it widened for the rest of the session.
+        from waveshed.core import openfreemap as _ofm
+        self._schemes_before = _ofm.TILE_URL_SCHEMES
+        _ofm.TILE_URL_SCHEMES = ("https", "http")
         return self
 
     def __exit__(self, *_exc) -> None:
         self._server.shutdown()
         self._server.server_close()
+        from waveshed.core import openfreemap as _ofm
+        _ofm.TILE_URL_SCHEMES = self._schemes_before

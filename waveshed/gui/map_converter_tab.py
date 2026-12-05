@@ -67,7 +67,7 @@ from qgis.core import (
 from ..core import (openfreemap, osm_buildings, output_estimate,
                     hashes, process_memory, run_progress, terrain_adapter,
                     terrain_index)
-from . import layer_picker
+from . import layer_picker, plain_text
 from . import terrain_folder_scan
 from ..core.binary_manager import binaries_warning, find_binary, with_details
 from .engine_notices import show_run_error
@@ -2755,6 +2755,7 @@ def resolve_sources_with_progress(layers, parent=None, render_jobs=None,
     total = sum(weights) or 1
 
     dlg = QProgressDialog("Preparing layers…", "Cancel", 0, total, parent)
+    plain_text.set_plain_progress(dlg)  # its label names files and layers
     dlg.setWindowTitle("Map Converter")
     dlg.setWindowModality(Qt.WindowModality.WindowModal)
     # Show at once: the first layer is often the slowest, and a dialog that
@@ -5565,6 +5566,8 @@ class MapConverterTab(QWidget):
         root.addWidget(self._progress)
 
         self._lbl_status = QLabel("Ready.")
+        # Worker status / progress texts name layers and files: plain.
+        plain_text.set_plain(self._lbl_status)
         root.addWidget(self._lbl_status)
 
         # ---- Log area ----
@@ -5711,7 +5714,7 @@ class MapConverterTab(QWidget):
         """
         ltype = _detect_layer_type(layer)
         if ltype == "imagery" and ask_imagery:
-            r = QMessageBox.warning(
+            r = plain_text.warning(  # layer name
                 self, "Possible Imagery",
                 f"'{layer.name()}' looks like imagery (RGB), not a DEM.\n"
                 f"Elevation data needs single-band Float32/Int16.\n\nAdd anyway?",
@@ -5773,7 +5776,7 @@ class MapConverterTab(QWidget):
         try:
             scan = terrain_folder_scan.scan_folder(self, folder)
         except RuntimeError as exc:
-            QMessageBox.critical(self, "Folder could not be read", str(exc))
+            plain_text.critical(self, "Folder could not be read", str(exc))
             return
         if scan is None:
             return
@@ -5863,8 +5866,8 @@ class MapConverterTab(QWidget):
             try:
                 scan = terrain_folder_scan.scan_folder(self, e.source_path)
             except RuntimeError as exc:
-                QMessageBox.critical(self, "Folder could not be read",
-                                     str(exc))
+                plain_text.critical(self, "Folder could not be read",
+                                    str(exc))
                 return False
             if scan is None:
                 return False
@@ -6278,8 +6281,8 @@ class MapConverterTab(QWidget):
             return
         ext = self._layer_wgs84_extent(layer)
         if ext is None:
-            QMessageBox.warning(self, "No Extent",
-                                f"'{layer.name()}' has an empty extent.")
+            plain_text.warning(self, "No Extent",
+                               f"'{layer.name()}' has an empty extent.")
             return
         self._set_extent_rows(ext, rows, f"from layer {layer.name()}")
 
@@ -6295,8 +6298,8 @@ class MapConverterTab(QWidget):
             try:
                 scan = terrain_folder_scan.scan_folder(self, e.source_path)
             except RuntimeError as exc:
-                QMessageBox.critical(self, "Folder could not be read",
-                                     str(exc))
+                plain_text.critical(self, "Folder could not be read",
+                                    str(exc))
                 return
             if scan is None:
                 return
@@ -6475,7 +6478,9 @@ class MapConverterTab(QWidget):
                                      Qgis.MessageLevel.Warning)
         if result.tiles is None or result.mb is None:
             why = result.errors[0] if result.errors else "?"
-            self._lbl_estimate.setText(f"Estimate failed: {why}")
+            # The label is rich text (colours); the reason may name files.
+            self._lbl_estimate.setText(
+                plain_text.rich_escaped(f"Estimate failed: {why}"))
             return
         # Priced what the run will actually build: the worker skips tiles
         # outside every layer's extent, and tiles that already exist unless
@@ -6642,7 +6647,7 @@ class MapConverterTab(QWidget):
         # one off the terrain) it would download nothing, silently.
         osm_problem = _osm_rows_problem(self._layers)
         if osm_problem:
-            QMessageBox.warning(self, "OSM Buildings Extent", osm_problem)
+            plain_text.warning(self, "OSM Buildings Extent", osm_problem)
             return
 
         # Check output resolutions.
@@ -6687,7 +6692,7 @@ class MapConverterTab(QWidget):
                 continue
             if isinstance(entry.qgis_layer, QgsVectorLayer):
                 if not QgsWkbTypes.hasZ(entry.qgis_layer.wkbType()):
-                    r = QMessageBox.warning(
+                    r = plain_text.warning(  # layer name
                         self, "Buildings Without 3D",
                         f"'{entry.qgis_layer.name()}' has no Z coordinates.\n"
                         f"2D buildings will be silently ignored.\nContinue?",
@@ -6763,7 +6768,7 @@ class MapConverterTab(QWidget):
             # nothing runs.
             self._progress_timer.stop()
             self._log_msg(f"ERROR: {exc}")
-            QMessageBox.critical(self, "Layer preparation failed", str(exc))
+            plain_text.critical(self, "Layer preparation failed", str(exc))
             self._lbl_status.setText("Failed.")
             return
         if resolved is None:
@@ -6899,7 +6904,7 @@ class MapConverterTab(QWidget):
                     folder, cancelled))
         except RuntimeError as exc:
             self._log_msg(f"Inspect failed: {exc}")
-            QMessageBox.critical(self, "Inspect Failed", str(exc))
+            plain_text.critical(self, "Inspect Failed", str(exc))
             return
         if plan is None:
             self._log_msg("Inspect .abt cancelled.")
@@ -6936,7 +6941,7 @@ class MapConverterTab(QWidget):
             for line in notes:
                 self._log_msg(line)
             self._log_msg(f"Inspect failed: {exc}")
-            QMessageBox.critical(self, "Inspect Failed", str(exc))
+            plain_text.critical(self, "Inspect Failed", str(exc))
             return
         for line in notes:
             self._log_msg(line)

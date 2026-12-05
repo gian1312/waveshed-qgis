@@ -254,14 +254,16 @@ class BatchParamsAndJob(_AssetStore):
         tab.line_output_dir = _Combo("/out")
         tab.line_batch_csv = _Combo(csv_path)
         tab._launch_worker = mock.Mock()
+        # Both box routes (file text goes through gui/plain_text).
+        warn = mock.Mock(return_value=p2p_mod.QMessageBox.StandardButton.No)
         with mock.patch.object(p2p_mod, "save_output_dir"), \
                 mock.patch.object(p2p_mod, "QgsSettings"), \
                 mock.patch.object(p2p_mod, "setup_warning", return_value=""), \
                 mock.patch.object(p2p_mod, "_write_temp_batch_csv") as temp, \
                 mock.patch.object(p2p_mod, "terrain_plan", side_effect=RuntimeError), \
                 mock.patch.object(p2p_mod, "terrain_size_warning", return_value=None), \
-                mock.patch.object(p2p_mod.QMessageBox, "warning",
-                                  return_value=p2p_mod.QMessageBox.StandardButton.No) as warn:
+                mock.patch.object(p2p_mod.QMessageBox, "warning", new=warn), \
+                mock.patch.object(p2p_mod.plain_text, "warning", new=warn):
             tab._on_run()
         return tab._launch_worker, temp, warn
 

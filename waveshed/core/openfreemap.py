@@ -31,6 +31,8 @@ import zlib
 from typing import (Any, Callable, Dict, Iterable, List, NamedTuple, Optional,
                     Tuple)
 
+from .untrusted import is_https_url
+
 # TileJSON endpoint. The tile URL it returns embeds a snapshot timestamp, so it
 # has to be read at runtime rather than hard-coded — every fetch reads it
 # (resolve_tile_template_strict); there is no fixed fallback URL: a guessed
@@ -77,6 +79,19 @@ RETRY_AFTER_MAX_S = 30.0
 CANCEL_GRACE_S = 2.0
 #: Attempts to read TileJSON before a strict fetch gives up.
 TILEJSON_ATTEMPTS = 3
+#: Schemes a tile URL from TileJSON may use. The template is remote data and
+#: urllib also opens ``file:`` URLs — on Windows ``file://host/share/…`` is an
+#: SMB connection that sends the user's NTLM credentials — so only https.
+#: (The tests' local stand-in server widens this while it runs.)
+TILE_URL_SCHEMES: Tuple[str, ...] = ("https",)
+
+
+def _tile_url_problem(template: str) -> Optional[str]:
+    """Why *template* may not be fetched (None: it may)."""
+    if is_https_url(tile_url(template, 0, 0, 0), TILE_URL_SCHEMES):
+        return None
+    shown = template if len(template) <= 200 else template[:200] + "…"
+    return f"its tile URL is not an https:// URL and was refused: {shown}"
 
 
 class FetchCancelled(Exception):
@@ -217,7 +232,13 @@ def resolve_tile_template_strict(
             first = tiles[0] if tiles else None
             if (isinstance(first, str)
                     and all(k in first for k in ("{z}", "{x}", "{y}"))):
-                return first
+                problem = _tile_url_problem(first)
+                if problem is None:
+                    return first
+                # Not transient: asking again gives the same answer.
+                raise FetchFailed(
+                    f"the OpenFreeMap TileJSON ({TILEJSON_URL}) was refused: "
+                    f"{problem}", cause=problem)
             last = "it names no {z}/{x}/{y} tile URL"
         if attempt < attempts:
             stop_at = time.monotonic() + float(attempt)
@@ -475,6 +496,8 @@ def _http_get(url: str, timeout: float, deadline: float) -> Tuple[int, bytes]:
     """``(status, body)`` of one GET through urllib (proxy settings and
     redirects honoured, one connection per request); HTTP errors raise
     :class:`urllib.error.HTTPError`."""
+    if not is_https_url(url, TILE_URL_SCHEMES):
+        raise ValueError(f"refused a tile URL that is not https://: {url}")
     req = urllib.request.Request(
         url, headers={"User-Agent": _USER_AGENT, "Accept-Encoding": "gzip"})
     t0 = time.monotonic()
@@ -647,6 +670,10 @@ def fetch_building_tiles(
     fetched tile — both on the calling thread. *workers*, *timeout*,
     *deadline*, *attempts* default to the module's constants at call time.
     """
+    problem = _tile_url_problem(template)
+    if problem is not None:
+        raise FetchFailed(f"Building tiles were not fetched: {problem}",
+                          cause=problem)
     workers = FETCH_WORKERS if workers is None else workers
     timeout = TILE_TIMEOUT_S if timeout is None else timeout
     deadline = TILE_DEADLINE_S if deadline is None else deadline

@@ -59,6 +59,7 @@ from ..core.asset_manager import (
     save_renamed_asset,
     unique_asset_path,
 )
+from . import plain_text
 from .height_inputs import MIN_AMSL_M, bind_height_mode
 from .plotting import PolarPlotWidget
 
@@ -1340,7 +1341,7 @@ class AssetManagerTab(QWidget):
             notes.append(f"{parsed['skipped']} line(s) that are not two numbers "
                          "were skipped (the engine skips them too).")
         if notes:
-            QMessageBox.information(
+            plain_text.information(  # quotes the file's header line
                 self, f"{label} pattern loaded", "\n\n".join(notes))
 
     def _on_save_pattern(self, ext: str, table: QTableWidget) -> None:
@@ -1640,7 +1641,7 @@ class AssetManagerTab(QWidget):
         return None
 
     def _refuse_taken_name(self, name: str, other_path: str) -> None:
-        QMessageBox.warning(
+        plain_text.warning(  # asset names come from shared JSON files
             self, "Name already used",
             f'Another asset in the assets folder is already called "{name}" '
             f"({os.path.basename(other_path)}).\n\n"
@@ -1770,7 +1771,7 @@ class AssetManagerTab(QWidget):
         asset = self._assets[self._current_index]
         name = asset.get("name", "Unnamed")
 
-        answer = QMessageBox.question(
+        answer = plain_text.question(  # asset name from its JSON file
             self,
             "Delete Asset",
             f'Are you sure you want to delete "{name}"?',

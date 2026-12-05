@@ -84,6 +84,7 @@ class _Rec:
 class _FakeLabel:
     def __init__(self, text: str = "", *a) -> None:
         self.text = text
+        self.linkActivated = mock.MagicMock()
         _Rec.labels.append(self)
 
     def __getattr__(self, name):
@@ -135,7 +136,10 @@ class TestConsentDialog(unittest.TestCase):
         self._patches = [
             mock.patch.object(sd, "QDialog", _FakeDialog),
             mock.patch.object(sd, "QLabel", _FakeLabel),
-            mock.patch.object(sd, "QTextBrowser", _FakeBrowser),
+            # The EULA browser loads no resource, opens only https links
+            # (gui/plain_text.SafeTextBrowser; real Qt:
+            # tests/test_untrusted_text_real.py).
+            mock.patch.object(sd, "SafeTextBrowser", _FakeBrowser),
             mock.patch.object(sd, "QVBoxLayout", _Anything),
             mock.patch.object(sd, "QDialogButtonBox", type(
                 "BB", (_Anything,), {"ButtonRole": sd.QDialogButtonBox.ButtonRole})),
@@ -173,6 +177,19 @@ class TestConsentDialog(unittest.TestCase):
         self.assertIn("could not be loaded", texts)
         self.assertIn(eula.EULA_URL, texts)
         self.assertIn(eula.NOT_EXHAUSTIVE, texts)
+
+    def test_a_non_https_eula_url_is_not_offered(self):
+        # The URL comes from the manifest; file://host/share is SMB on
+        # Windows (security audit C-2b, 2026-12-05).
+        self.dlg._confirm_engine_download(
+            "0.4.3", "file://127.0.0.1/share/eula.md", "")
+        self.assertNotIn("file://", self._texts())
+        self.assertIn("could not be loaded", self._texts())
+
+    def test_the_https_link_opens_only_through_the_https_check(self):
+        self.dlg._confirm_engine_download("0.4.3", eula.EULA_URL, "")
+        link = [lb for lb in _Rec.labels if eula.EULA_URL in str(lb.text)][0]
+        link.linkActivated.connect.assert_called_once_with(sd.open_https_link)
 
     def test_cancel_records_nothing(self):
         eula.record_acceptance("before")

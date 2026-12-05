@@ -43,6 +43,8 @@ from qgis.PyQt.QtWidgets import (
 from qgis.core import QgsProject
 from qgis.gui import QgsMapLayerComboBox
 
+from .plain_text import rich_escaped
+
 #: The "Use selected layer" button beside each picker.
 SELECTED_BUTTON_TEXT = "◎ Selected"
 SELECTED_BUTTON_TOOLTIP = "Use the layer selected in the QGIS Layers panel"
@@ -391,11 +393,13 @@ def notify(iface: Any, anchor: Any, text: str) -> None:
     """Tell the user *text*: in the QGIS message bar, and as a tooltip at
     *anchor* (the button) — the plugin dialog often covers the main window's
     message bar."""
+    # Both sinks render HTML and *text* names layers: escaped.
+    shown = rich_escaped(text)
     with contextlib.suppress(Exception):  # no interface (tests): bar skipped
-        iface.messageBar().pushWarning("Waveshed", text)
+        iface.messageBar().pushWarning("Waveshed", shown)
     with contextlib.suppress(Exception):  # no live widget: tooltip skipped
         QToolTip.showText(anchor.mapToGlobal(anchor.rect().bottomLeft()),
-                          text, anchor)
+                          shown, anchor)
 
 
 def set_picker_entries(combo: Any, entries: List[PickerEntry]) -> None:
@@ -457,7 +461,8 @@ class _PickerPopup(QFrame):
                 item.setFont(0, font)
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             else:
-                item.setToolTip(0, node.entry.tooltip)
+                # Layer name and source: escaped (tooltips render HTML).
+                item.setToolTip(0, rich_escaped(node.entry.tooltip))
             if parent is None:
                 self.tree.addTopLevelItem(item)
             else:
@@ -590,7 +595,7 @@ class LayerPickerCombo(_PickerPopupMixin, QComboBox):
         self._entries = list(entries)
         for e in self._entries:
             if e.tooltip and 0 <= e.index < self.count():
-                self.setItemData(e.index, e.tooltip,
+                self.setItemData(e.index, rich_escaped(e.tooltip),
                                  Qt.ItemDataRole.ToolTipRole)
 
     def _popup_entries(self) -> List[PickerEntry]:

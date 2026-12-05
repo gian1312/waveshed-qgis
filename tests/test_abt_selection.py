@@ -851,6 +851,7 @@ class SiteAnalysisPrecheck(unittest.TestCase):
                                return_value=(None, False)), \
              mock.patch.object(sat, "_disk_refusal", return_value=None), \
              mock.patch.object(sat, "QMessageBox", box), \
+             mock.patch.object(sat.plain_text, "warning", box.warning), \
              mock.patch.object(sat.terrain_folder_scan, "scan_folder",
                                side_effect=scan_folder), \
              mock.patch.object(sat, "_plan_jobs") as plan, \

@@ -22,6 +22,11 @@ changelog=0.4.5
     - Engine download: a release manifest without a signature is refused
       (engine releases up to 0.4.7 can no longer be installed from the
       plugin; the current release is signed).
+    - Security (Windows): text from files, layers and downloads - CSV
+      headers, layer and file names, engine messages, the EULA - is shown
+      as plain text, and remote tile and EULA addresses must be https, so
+      such text can no longer make Windows send your login hash (NTLM) to
+      another computer.
     - 360°: a Use / Name column - only checked sites are computed (click
       the header to check all or none), unchecked sites show as grey rings.
       Save sites... writes them to a GeoPackage or CSV; Load sites... reads
