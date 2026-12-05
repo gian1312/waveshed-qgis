@@ -56,9 +56,8 @@ def _no_window_flags() -> int:
 #: URL of the release manifest served by waveshed.io.
 MANIFEST_URL = "https://waveshed.io/releases/latest.json"
 
-#: Every engine archive must be served from here. The manifest is signed, but
-#: pinning the host as well means even a manifest accepted under the
-#: pre-signing grace rule (:data:`LAST_UNSIGNED_ENGINE`) cannot point the
+#: Every engine archive must be served from here. The manifest is signed;
+#: pinning the host as well is defence in depth, so no manifest can point the
 #: download anywhere else.
 RELEASES_URL_PREFIX = "https://releases.waveshed.io/"
 
@@ -71,10 +70,11 @@ MANIFEST_SIG_URL = "https://releases.waveshed.io/manifests/v{version}/latest.jso
 #: this prefix followed by the exact manifest bytes as served.
 MANIFEST_SIG_CONTEXT = b"waveshed-manifest-v1\0"
 
-#: Newest engine release published before manifests were signed. A manifest
-#: for this version or older may come without a signature (HTTP 404 on the
-#: .sig); anything newer must carry a valid one. Never raise this value.
-LAST_UNSIGNED_ENGINE = "0.4.7"
+# Every manifest must carry a valid signature; a missing one (HTTP 404) is
+# refused like a bad one. A grace rule for the releases published before
+# signing (<= 0.4.7) existed until 2026-12-05 and was removed: it took the
+# version from the manifest itself, so anyone able to write the manifest could
+# claim 0.4.7 and skip the signature. Do not reintroduce such a rule.
 
 #: Maps (platform.system(), platform.machine()) to the engine
 #: (platform, arch) pair used in the manifest's asset entries. Intel macOS
@@ -795,13 +795,11 @@ def verify_manifest_signature(
     * valid signature by a key in *trusted_keys* (default
       :data:`release_keys.MANIFEST_PUBLIC_KEYS`) → accepted;
     * bad signature, untrusted key or malformed signature file → refused;
-    * no signature (HTTP 404) → accepted only for a manifest version up to
-      :data:`LAST_UNSIGNED_ENGINE` (releases published before signing), with
-      a warning; refused for anything newer;
+    * no signature (HTTP 404) → refused, whatever version the manifest names;
     * any other failure to fetch the signature → refused ("try again").
 
-    Returns ``"signed"`` or ``"unsigned-legacy"``. Raises
-    :class:`RuntimeError` when the manifest must not be used.
+    Returns ``"signed"``. Raises :class:`RuntimeError` when the manifest must
+    not be used.
     """
     from . import ed25519, release_keys
 
@@ -819,19 +817,10 @@ def verify_manifest_signature(
     status, body, error = fetch(sig_url)
 
     if status == 404:
-        if compare_versions(version, LAST_UNSIGNED_ENGINE) <= 0:
-            QgsMessageLog.logMessage(
-                f"Release manifest {version} is unsigned (published before "
-                f"manifest signing); accepted under the pre-signing rule "
-                f"(<= {LAST_UNSIGNED_ENGINE}). SHA-256 still protects every archive.",
-                TAG, Qgis.MessageLevel.Warning,
-            )
-            return "unsigned-legacy"
         raise RuntimeError(
             f"Refusing the release manifest for engine {version}: it has no "
-            "signature. Every release after "
-            f"{LAST_UNSIGNED_ENGINE} must be signed. If a release is being "
-            "published right now, try again in a few minutes."
+            "signature, and every release must be signed. If a release is "
+            "being published right now, try again in a few minutes."
         )
     if error:
         raise RuntimeError(
@@ -1020,15 +1009,15 @@ def download_engine(
         )
     version = manifest.get("version", "?")
 
-    # Nothing in the manifest is allowed to choose a filesystem path (it was
-    # unsigned for releases up to LAST_UNSIGNED_ENGINE, and defence in depth
-    # after). Joining asset["filename"] onto the temp dir let a value like
-    # "../../home/<user>/.bashrc" resolve outside it, and the response body is
-    # written there BEFORE verify_sha256 runs, with the `finally` below then
-    # deleting it: an arbitrary file clobber-and-delete driven by a network
-    # response. Sanitise it to a basename for the log, and download to a name
-    # we generate. mkstemp also creates the file exclusively, so the temp path
-    # cannot be pre-created as a symlink to somewhere else.
+    # Nothing in the manifest is allowed to choose a filesystem path (defence
+    # in depth behind the signature). Joining asset["filename"] onto the temp
+    # dir let a value like "../../home/<user>/.bashrc" resolve outside it, and
+    # the response body is written there BEFORE verify_sha256 runs, with the
+    # `finally` below then deleting it: an arbitrary file clobber-and-delete
+    # driven by a network response. Sanitise it to a basename for the log, and
+    # download to a name we generate. mkstemp also creates the file
+    # exclusively, so the temp path cannot be pre-created as a symlink to
+    # somewhere else.
     asset_name = os.path.basename(str(asset.get("filename") or "")).strip()
     handle, zip_path = tempfile.mkstemp(prefix="aether-engine-", suffix=".zip")
     os.close(handle)

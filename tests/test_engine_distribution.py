@@ -175,16 +175,24 @@ class TestManifestSignature(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "malformed"):
                 bm.verify_manifest_signature(raw, m, [PUB_HEX], fetch)
 
-    def test_missing_signature_is_accepted_only_up_to_the_last_unsigned_release(self):
-        old = _manifest(bm.LAST_UNSIGNED_ENGINE)
-        fetch = _Fetch({_sig_url(bm.LAST_UNSIGNED_ENGINE): (404, b"", "Not Found")})
-        self.assertEqual(
-            bm.verify_manifest_signature(_raw(old), old, [PUB_HEX], fetch),
-            "unsigned-legacy")
-        new = _manifest("0.4.8")
-        fetch = _Fetch({_sig_url("0.4.8"): (404, b"", "Not Found")})
-        with self.assertRaisesRegex(RuntimeError, "no signature"):
-            bm.verify_manifest_signature(_raw(new), new, [PUB_HEX], fetch)
+    def test_missing_signature_is_refused_whatever_version_the_manifest_names(self):
+        # The pre-signing grace rule (<= 0.4.7, removed 2026-12-05) read the
+        # version from the manifest itself: whoever could write the manifest
+        # named 0.4.7, served no .sig and chose the archive and its SHA-256.
+        for version in ("0.0.1", "0.4.7", "0.4.8", "9.9.9"):
+            m = _manifest(version)
+            fetch = _Fetch({_sig_url(version): (404, b"", "Not Found")})
+            with self.assertRaisesRegex(RuntimeError, "no signature"):
+                bm.verify_manifest_signature(_raw(m), m, [PUB_HEX], fetch)
+            self.assertEqual(fetch.urls, [_sig_url(version)])
+
+    def test_fetch_manifest_refuses_an_unsigned_old_version(self):
+        m = _manifest("0.4.7")
+        routes = {bm.MANIFEST_URL: (200, _raw(m), ""),
+                  _sig_url("0.4.7"): (404, b"", "Not Found")}
+        with mock.patch("waveshed.core.release_keys.MANIFEST_PUBLIC_KEYS", (PUB_HEX,)):
+            with self.assertRaisesRegex(RuntimeError, "no signature"):
+                bm.fetch_manifest(fetch=_Fetch(routes))
 
     def test_network_error_on_the_signature_refuses_with_try_again(self):
         m = _manifest()

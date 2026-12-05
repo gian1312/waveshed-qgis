@@ -144,8 +144,7 @@ downloaded without your consent to the EULA (next steps).</li>
 <li>The plugin fetches the release manifest from
 <a href="https://waveshed.io/releases/latest.json">waveshed.io/releases/latest.json</a>
 and checks its <b>signature</b> against the Waveshed release key built into
-the plugin. A manifest with a bad or unknown signature is refused; only
-releases up to engine 0.4.7, published before signing, may come unsigned.
+the plugin. A manifest with a missing, bad or unknown signature is refused.
 It then picks the asset for your platform (archives are accepted only from
 <code>releases.waveshed.io</code>) and shows the <b>Download Aether engine</b>
 consent dialog naming the version. It shows a highlighted <b>Key points</b>

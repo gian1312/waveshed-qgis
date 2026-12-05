@@ -22,10 +22,9 @@ pragma (plugins.qgis.org blocks a plugin on any detect-secrets finding, and a
 public key looks like a high-entropy secret to it). Listing more than one key
 is how a rotation works: ship the new key alongside the old one first.
 
-An empty tuple means "no trusted key": every signed manifest is refused, and
-only the pre-signing releases (see ``binary_manager.LAST_UNSIGNED_ENGINE``) can
-be installed. ``package.py --release`` refuses to build a public ZIP in that
-state.
+An empty tuple means "no trusted key": every manifest is refused (an unsigned
+one always is), so no engine can be installed. ``package.py --release`` refuses
+to build a public ZIP in that state.
 """
 
 from __future__ import annotations

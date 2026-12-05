@@ -1518,10 +1518,12 @@ after EULA consent (asked every time). Rules, all in `core/binary_manager.py`:
   (JSON `{alg: ed25519, context: waveshed-manifest-v1, public_key, signature}`)
   over `b"waveshed-manifest-v1\0" + the exact manifest bytes` — the
   waveshed.io relay serves them verbatim. Valid + trusted key → ok; bad /
-  untrusted / malformed → refuse; HTTP 404 → allowed only for versions
-  `<= LAST_UNSIGNED_ENGINE` (0.4.7, published before signing; never raise it);
-  any other fetch error → refuse. The version must be X.Y.Z before it is put
-  in the URL.
+  untrusted / malformed → refuse; HTTP 404 (no signature) → refuse, whatever
+  version the manifest names (the grace rule for releases `<= 0.4.7`, published
+  before signing, was removed 2026-12-05: it read the version from the
+  manifest itself, so anyone able to write the manifest could skip the
+  signature — never bring it back); any other fetch error → refuse. The
+  version must be X.Y.Z before it is put in the URL.
 - **Trusted keys** live in `core/release_keys.py` (`MANIFEST_PUBLIC_KEYS`,
   64-hex strings). That file is rewritten by the AETHER release GUI — keep the
   documented tuple format. Empty tuple = every signed manifest refused;
