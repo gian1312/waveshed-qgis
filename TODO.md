@@ -6,7 +6,7 @@ Running list of follow-up work. Keep items short; link to the code site.
 
 - [ ] **Earth Radius Mode: un-grey Real / Advanced once the engine applies them
   everywhere** (noted 2026-11-14, owner: high priority). The engine reads
-  `earth_radius_mode` only in CPU ITM today; LOS, LOS Floor and GPU use a fixed
+  `earth_radius_mode` only in CPU ITM today; LOS, Minimum Visible Height and GPU use a fixed
   4/3 and there is no k = 1 mode (engine item in `AETHER/TODO.md`). Then:
   gate `gui/itm_params.earth_radius_unavailable` on the engine version that
   adds it (as `PATTERN_DATA_MIN_ENGINE` does), drop the "not yet" texts in the
@@ -33,6 +33,22 @@ Running list of follow-up work. Keep items short; link to the code site.
   `run_download_mem` never applies the >50%-lost fatal rule
   (`fetch_failure_is_fatal`), and `decode_png` decodes palette/indexed PNGs
   as garbage instead of refusing them.
+
+- [ ] **Terrain no-data that is not a nodata value becomes 0 m, silently**
+  (measured 2026-11-30, real QGIS 3.22 / GDAL 3.6 / converter 0.2.14). Two
+  cases, both pooled as valid sea level, also hiding lower-priority sources:
+  a VRT layer with a gap and no nodata value, and a GeoTIFF (or a VRT of one)
+  that marks no-data with a mask band. Window copies
+  (`terrain_adapter.materialize_for_converter`) and the direct route
+  (`terrain_index.materialize_reason` does not look at masks) are both
+  affected. Wanted: void, never 0 m; tests for each case. The fix must
+  rebuild tiles already pooled this way.
+
+- [ ] **VRT layer: a changed member file reuses the old terrain, silently**
+  (measured 2026-11-30: member raised by 500 m, tile fingerprint unchanged).
+  `terrain_adapter.file_layer_info` fingerprints the `.vrt` file's own
+  size + mtime only. Wanted: the members' size + mtime (nested VRTs too) in
+  the fingerprint, or plain mosaics expanded into their member files.
 
 ## Terrain / live download
 
