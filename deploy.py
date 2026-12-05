@@ -9,6 +9,10 @@ Run with no arguments for the interactive install above. Other modes:
   python deploy.py --headless  # install without killing/launching QGIS
   python deploy.py --qgis 4    # target the QGIS 4 (Qt6) profile instead
   python deploy.py --qgis both # install into QGIS 3 and QGIS 4
+  python deploy.py --no-test-layers  # launch without the test layers
+The launched QGIS runs tools/dev_test_layers.py (``--code``): in-memory test
+layers for the 360° tab's "Load sites…" in a "Waveshed test sites" group —
+no files, nothing added to the plugin.
 See ``python deploy.py --help`` for the full flag list.
 
 QGIS 3 paths come from ``[paths]`` in deploy.local.ini, QGIS 4 paths from
@@ -123,9 +127,18 @@ def kill_qgis() -> bool:
     return killed
 
 
-def launch_qgis(qgis_exe: str) -> None:
-    """Start QGIS detached from this process."""
-    subprocess.Popen([qgis_exe], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+#: Run by QGIS at start-up after a deploy: in-memory test layers for the
+#: 360° tab's "Load sites…" (no files; the script is not part of the plugin).
+DEV_TEST_LAYERS = SCRIPT_DIR / "tools" / "dev_test_layers.py"
+
+
+def launch_qgis(qgis_exe: str, code: Optional[Path] = None) -> None:
+    """Start QGIS detached from this process; *code* = a Python file QGIS
+    runs once it has started (``--code``)."""
+    cmd = [qgis_exe]
+    if code is not None:
+        cmd += ["--code", str(code)]
+    subprocess.Popen(cmd, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
 
 
 def resolve_plugin_dir(override: str, major: str = "3") -> Path:
@@ -342,6 +355,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Do not close a running QGIS before deploying.")
     parser.add_argument("--no-launch", action="store_true",
                         help="Do not launch QGIS after deploying.")
+    parser.add_argument("--no-test-layers", action="store_true",
+                        help="Launch QGIS without the in-memory test layers "
+                             "(tools/dev_test_layers.py).")
     parser.add_argument("--headless", "--quiet", action="store_true", dest="headless",
                         help="Imply --no-kill and --no-launch (no QGIS process is touched).")
     parser.add_argument("--restart", action="store_true",
@@ -421,8 +437,12 @@ def run_install(args: argparse.Namespace) -> int:
     # 4. Launch QGIS (each targeted major; they are separate installs)
     if not no_launch:
         for major, qgis_exe, _ in targets:
-            print(f"[4/4] Launching QGIS {major}...", end=" ")
-            launch_qgis(qgis_exe)
+            code = None
+            if not args.no_test_layers and DEV_TEST_LAYERS.is_file():
+                code = DEV_TEST_LAYERS
+            print(f"[4/4] Launching QGIS {major}"
+                  f"{' with the test layers' if code else ''}...", end=" ")
+            launch_qgis(qgis_exe, code=code)
             print("done.")
     else:
         print("[4/4] Skipping QGIS launch.")

@@ -321,7 +321,7 @@ def test_install_qgis4_only_touches_the_qgis4_profile(tmp_path, monkeypatch):
 
     assert deploy.main(["--qgis", "4"]) == 0
     assert copied == [q4 / "waveshed"]
-    launch.assert_called_once_with(str(exe4))
+    launch.assert_called_once_with(str(exe4), code=deploy.DEV_TEST_LAYERS)
 
 
 def test_install_qgis4_without_its_exe_fails_loudly_unless_no_launch(tmp_path, monkeypatch, capsys):
@@ -362,3 +362,48 @@ def test_status_and_remove_cover_both_majors(tmp_path, monkeypatch, capsys):
     assert not (q3 / "waveshed").exists()
     assert not (q4 / "waveshed").exists()
 
+
+
+# ---------------------------------------------------------------------------
+# Test layers for "Load sites…" (owner, 2026-12-05): QGIS starts with
+# --code tools/dev_test_layers.py unless --no-test-layers.
+# ---------------------------------------------------------------------------
+
+def _launch_with(tmp_path, monkeypatch, flags):
+    qgis_exe = tmp_path / "qgis.bin"
+    qgis_exe.write_text("")
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    monkeypatch.setattr(deploy, "read_config", lambda required=True: {
+        "qgis_exe": str(qgis_exe), "plugin_dir": str(plugins), "aether_bin_dir": "",
+    })
+    launch = mock.Mock()
+    monkeypatch.setattr(deploy, "kill_qgis", mock.Mock(return_value=False))
+    monkeypatch.setattr(deploy, "launch_qgis", launch)
+    monkeypatch.setattr(deploy, "copy_plugin", mock.Mock(return_value=0))
+    assert deploy.main(flags) == 0
+    return launch
+
+
+def test_deploy_launches_qgis_with_the_test_layers(tmp_path, monkeypatch):
+    launch = _launch_with(tmp_path, monkeypatch, [])
+    assert deploy.DEV_TEST_LAYERS.is_file()
+    assert launch.call_args.kwargs["code"] == deploy.DEV_TEST_LAYERS
+
+
+def test_no_test_layers_launches_plain(tmp_path, monkeypatch):
+    launch = _launch_with(tmp_path, monkeypatch, ["--no-test-layers"])
+    assert launch.call_args.kwargs["code"] is None
+
+
+def test_launch_qgis_passes_code(monkeypatch):
+    popen = mock.Mock()
+    monkeypatch.setattr(deploy.subprocess, "Popen", popen)
+    deploy.launch_qgis("qgis.exe", code=deploy.DEV_TEST_LAYERS)
+    assert popen.call_args.args[0] == ["qgis.exe", "--code", str(deploy.DEV_TEST_LAYERS)]
+    deploy.launch_qgis("qgis.exe")
+    assert popen.call_args.args[0] == ["qgis.exe"]
+
+
+def test_test_layers_script_is_not_in_the_plugin_package():
+    assert deploy.SOURCE_DIR not in deploy.DEV_TEST_LAYERS.parents
