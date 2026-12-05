@@ -2,7 +2,7 @@
 name=Waveshed
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
-version=0.4.4
+version=0.4.5
 author=Gian-Andrea Heinrich
 email=info@waveshed.io
 description=RF propagation and viewshed/LOS analysis (coverage, point-to-point) powered by the Aether GPU engine.
@@ -14,7 +14,33 @@ license=GPL-2.0-or-later
 tags=rf,propagation,radio,coverage,p2p,gpu,terrain,ITM,LOS,line of sight,viewshed,waveshed
 category=Analysis
 icon=resources/icon.png
-changelog=0.4.4
+changelog=0.4.5
+    - Needs Aether engine 0.4.3 or newer; the earth radius choice "Real"
+      needs engine 0.5.2; the Map Converter's seam filter and fast building
+      preparation need the converter of engine 0.5.0.
+    - "LOS Floor" is now called Minimum Visible Height.
+    - 360°: a Use / Name column - only checked sites are computed (click
+      the header to check all or none), unchecked sites show as grey rings.
+      Save sites... writes them to a GeoPackage or CSV; Load sites... reads
+      them from any project layer or file QGIS opens (also Excel CSVs with
+      ";" and decimal comma) through a field mapping: fields matched by
+      name, fixed values, height in m / ft, range in km / m / mi, height
+      from Z, multipoints split, polygon centroids on request, any CRS,
+      selected features only. Invalid rows are skipped and listed, unknown
+      assets load as none with a warning.
+    - Picking on the map: choosing another map tool (e.g. the Pan hand) no
+      longer loses the Waveshed window - the pick pauses with Resume /
+      Cancel in the message bar; Esc or Cancel brings the window back, and
+      so does the toolbar icon. Picks follow QGIS snapping (the magnet) and
+      a trackpad pinch zooms.
+    - DEM and Map Converter layer lists: type to filter, the project's
+      layer groups are shown, layers with the same name are told apart,
+      and "Selected" takes the layer selected in the Layers panel.
+    - Iso-altitude contours as lines or filled bands.
+    - The window can be made small: the 360°, P2P, Map Converter and
+      Settings pages scroll instead of squeezing their tables; the sites
+      table keeps room for the Lat / Lon boxes.
+    0.4.4
     - Needs Aether engine 0.4.3 or newer; the earth radius choice "Real"
       needs engine 0.5.2; the Map Converter's seam filter and fast building
       preparation need the converter of engine 0.5.0.
