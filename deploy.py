@@ -11,8 +11,9 @@ Run with no arguments for the interactive install above. Other modes:
   python deploy.py --qgis both # install into QGIS 3 and QGIS 4
   python deploy.py --no-test-layers  # launch without the test layers
 The launched QGIS runs tools/dev_test_layers.py (``--code``): in-memory test
-layers for the 360° tab's "Load sites…" in a "Waveshed test sites" group —
-no files, nothing added to the plugin.
+layers for the 360° tab's "Load sites…" in a "Waveshed test sites" group,
+and writes file variants (gpkg, CSV, TXT, GeoJSON) to tmp/test_sites for
+"Load sites… → File" without loading them — nothing added to the plugin.
 See ``python deploy.py --help`` for the full flag list.
 
 QGIS 3 paths come from ``[paths]`` in deploy.local.ini, QGIS 4 paths from
@@ -131,14 +132,21 @@ def kill_qgis() -> bool:
 #: 360° tab's "Load sites…" (no files; the script is not part of the plugin).
 DEV_TEST_LAYERS = SCRIPT_DIR / "tools" / "dev_test_layers.py"
 
+#: Where that script writes the test FILES for "Load sites… → File" (not
+#: loaded as layers; tmp/ is gitignored).
+DEV_TEST_FILES_DIR = SCRIPT_DIR / "tmp" / "test_sites"
+
 
 def launch_qgis(qgis_exe: str, code: Optional[Path] = None) -> None:
     """Start QGIS detached from this process; *code* = a Python file QGIS
     runs once it has started (``--code``)."""
     cmd = [qgis_exe]
+    env = None
     if code is not None:
         cmd += ["--code", str(code)]
-    subprocess.Popen(cmd, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        env = dict(os.environ, WAVESHED_TEST_FILES_DIR=str(DEV_TEST_FILES_DIR))
+    subprocess.Popen(cmd, env=env,
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
 
 
 def resolve_plugin_dir(override: str, major: str = "3") -> Path:

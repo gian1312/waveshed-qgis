@@ -403,6 +403,16 @@ def test_launch_qgis_passes_code(monkeypatch):
     assert popen.call_args.args[0] == ["qgis.exe", "--code", str(deploy.DEV_TEST_LAYERS)]
     deploy.launch_qgis("qgis.exe")
     assert popen.call_args.args[0] == ["qgis.exe"]
+    assert popen.call_args.kwargs["env"] is None
+
+
+def test_launch_with_code_names_the_test_files_dir(monkeypatch):
+    popen = mock.Mock()
+    monkeypatch.setattr(deploy.subprocess, "Popen", popen)
+    deploy.launch_qgis("qgis.exe", code=deploy.DEV_TEST_LAYERS)
+    env = popen.call_args.kwargs["env"]
+    assert env["WAVESHED_TEST_FILES_DIR"] == str(deploy.DEV_TEST_FILES_DIR)
+    assert env.get("PATH") == deploy.os.environ.get("PATH")
 
 
 def test_test_layers_script_is_not_in_the_plugin_package():

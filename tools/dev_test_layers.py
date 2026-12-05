@@ -16,6 +16,14 @@ disk, nothing ships with the plugin) to a "Waveshed test sites" group:
 * multipoint — one feature, three sites.
 * polygons — refused until "Use centroid" is ticked.
 
+It also WRITES test files for "Load sites… → File" (never loaded as layers)
+into ``$WAVESHED_TEST_FILES_DIR`` (deploy.py sets it to ``<repo>/tmp/test_sites``,
+gitignored), overwritten at every start:
+``test_sites_lv95.gpkg`` (the LV95 masts), ``test_sites_semicolon_decimal_comma.csv``
+(BOM, ``;``, decimal comma, German headers), ``test_sites_lv95_xy.txt`` (tab,
+E/N in EPSG:2056 — pick that CRS), ``test_sites_multipoint.geojson``,
+``test_sites_polygons.geojson``.
+
 Asset names used: "Demo Omni", "Demo Yagi" (create them to see them match).
 Also usable by hand from the QGIS Python console:
 ``exec(open(r"<repo>/tools/dev_test_layers.py").read())``.
@@ -127,5 +135,77 @@ def add_test_layers() -> QgsLayerTreeGroup:
     return group
 
 
+def write_test_files(out_dir: str) -> list:
+    """Write the file variants into *out_dir*; returns the paths. Layers are
+    built fresh (memory) and written, never added to the project."""
+    import csv
+    import os
+
+    from qgis.core import QgsCoordinateTransformContext, QgsVectorFileWriter
+
+    os.makedirs(out_dir, exist_ok=True)
+    masts, _german, _z, multi, polys = build_layers()
+    written = []
+
+    def ogr_write(layer, name, driver):
+        path = os.path.join(out_dir, name)
+        if os.path.exists(path):
+            os.remove(path)
+        opts = QgsVectorFileWriter.SaveVectorOptions()
+        opts.driverName = driver
+        opts.layerName = os.path.splitext(name)[0]
+        result = QgsVectorFileWriter.writeAsVectorFormatV2(
+            layer, path, QgsCoordinateTransformContext(), opts)
+        if result[0] != QgsVectorFileWriter.WriterError.NoError:
+            raise RuntimeError(f"{name}: {result[1]}")
+        written.append(path)
+
+    ogr_write(masts, "test_sites_lv95.gpkg", "GPKG")
+    ogr_write(multi, "test_sites_multipoint.geojson", "GeoJSON")
+    ogr_write(polys, "test_sites_polygons.geojson", "GeoJSON")
+
+    # Excel style: UTF-8 BOM, ';', decimal comma, German headers.
+    path = os.path.join(out_dir, "test_sites_semicolon_decimal_comma.csv")
+    with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+        out = csv.writer(fh, delimiter=";")
+        out.writerow(["Standort", "lat", "lon", "Hoehe_ft", "Bezug",
+                      "Reichweite_mi"])
+        for n, lat, lon, h, mode, *_ in _SITES[:6]:
+            out.writerow([n, str(lat).replace(".", ","),
+                          str(lon).replace(".", ","),
+                          str(round(h / 0.3048, 1)).replace(".", ","),
+                          mode.upper(), "25,5"])
+    written.append(path)
+
+    # Tab-separated E/N in EPSG:2056.
+    path = os.path.join(out_dir, "test_sites_lv95_xy.txt")
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write("site\tE\tN\th\n")
+        for n, lat, lon, h, *_ in _SITES[:4]:
+            pt = _lv95(lat, lon)
+            fh.write(f"{n}\t{pt.x():.2f}\t{pt.y():.2f}\t{h}\n")
+    written.append(path)
+    return written
+
+
+def _start_up() -> None:
+    import os
+
+    from qgis.core import Qgis, QgsMessageLog
+
+    add_test_layers()
+    out_dir = os.environ.get("WAVESHED_TEST_FILES_DIR", "")
+    if out_dir:
+        try:
+            paths = write_test_files(out_dir)
+            QgsMessageLog.logMessage(
+                f"Test files for Load sites: {len(paths)} written to {out_dir}",
+                "Waveshed", Qgis.MessageLevel.Info)
+        except Exception as exc:  # noqa: BLE001 — a dev helper, never fatal
+            QgsMessageLog.logMessage(
+                f"Test files for Load sites not written to {out_dir}: {exc}",
+                "Waveshed", Qgis.MessageLevel.Warning)
+
+
 # Deferred: --code runs while QGIS is still finishing its start-up.
-QTimer.singleShot(0, add_test_layers)
+QTimer.singleShot(0, _start_up)
