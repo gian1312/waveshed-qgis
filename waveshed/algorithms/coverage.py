@@ -45,6 +45,7 @@ from ..core.result_loader import (
 from ..core.terrain_adapter import prepare_terrain
 from ..core import api_key
 from ..core import binary_manager as bm
+from ..core import private_dirs
 
 #: The engine launch flags (no console window on Windows), one definition.
 _SUBPROCESS_FLAGS = terrain_adapter._SUBPROCESS_FLAGS
@@ -252,7 +253,11 @@ class CoverageAlgorithm(QgsProcessingAlgorithm):
         resolution_idx = self.parameterAsEnum(parameters, self.RESOLUTION, context)
         max_range = self.parameterAsInt(parameters, self.MAX_RANGE, context)
         backend_idx = self.parameterAsEnum(parameters, self.BACKEND, context)
-        output_dir = self.parameterAsString(parameters, self.OUTPUT_DIR, context)
+        # Absolute against QGIS's current directory: the engine runs in its
+        # own (private_dirs.engine_cwd), where a relative folder means
+        # something else.
+        output_dir = private_dirs.abs_path(
+            self.parameterAsString(parameters, self.OUTPUT_DIR, context))
 
         model = self._MODELS[model_idx]
         resolution_m = int(self._RESOLUTIONS[resolution_idx])
@@ -398,9 +403,13 @@ class CoverageAlgorithm(QgsProcessingAlgorithm):
             result = None
         else:
             result = subprocess.run(  # nosec B603 — aether_export from binary_manager, args are our own
-                [export_exe, "-i", input_file, "-j", json_sidecar, "-o", tif_path],
+                # Absolute paths: aether_export runs in engine_cwd().
+                [export_exe, "-i", os.path.abspath(input_file),
+                 "-j", os.path.abspath(json_sidecar),
+                 "-o", os.path.abspath(tif_path)],
                 capture_output=True,
                 text=True,
+                cwd=private_dirs.engine_cwd(),
                 creationflags=_SUBPROCESS_FLAGS,
             )
 

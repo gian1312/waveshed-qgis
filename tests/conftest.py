@@ -484,3 +484,26 @@ sys.modules.setdefault("osgeo.gdal", _gdal)
 _plugin_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _plugin_root not in sys.path:
     sys.path.insert(0, _plugin_root)
+
+
+# ---------------------------------------------------------------------------
+# Shared test helper
+# ---------------------------------------------------------------------------
+
+def temp_leftovers(temp):
+    """What a run left in the temp directory *temp*: its entries plus those
+    of our per-user scratch folder (``private_dirs.SCRATCH_DIRNAME``, where
+    job files go since the 2026-12-05 audit) — the scratch folder itself and
+    the engines' working directory (``private_dirs.engine_cwd``, made in
+    the temp directory once per session) are not leftovers."""
+    from waveshed.core import private_dirs  # after the stubs above
+    out = []
+    for name in sorted(os.listdir(temp)):
+        path = os.path.join(temp, name)
+        if name.startswith(private_dirs.ENGINE_CWD_PREFIX):
+            continue
+        if name == private_dirs.SCRATCH_DIRNAME and os.path.isdir(path):
+            out += [os.path.join(name, n) for n in sorted(os.listdir(path))]
+            continue
+        out.append(name)
+    return out

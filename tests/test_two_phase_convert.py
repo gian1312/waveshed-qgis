@@ -1021,7 +1021,7 @@ class StopKillsEveryRealProcess(unittest.TestCase):
                 alive = [p for p in procs if p.poll() is None]
                 worker.cancel()            # ONE Stop
                 runner.join(30)
-                left = sorted(os.listdir(tmp))
+                left = conftest.temp_leftovers(tmp)
             self.assertTrue(both, f"not both running: {os.listdir(marks)}")
             self.assertEqual(len(alive), 2, "two processes at once")
             self.assertFalse(runner.is_alive(), "the worker did not end")

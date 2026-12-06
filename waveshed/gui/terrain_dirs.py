@@ -22,6 +22,8 @@ from typing import Any, Iterable, List, Optional
 from qgis.core import QgsSettings
 from qgis.PyQt.QtWidgets import QFileDialog
 
+from ..core import private_dirs
+
 #: Settings → Local terrain dir (written by ``settings_dialog``).
 SETTINGS_TERRAIN_DIR_KEY = "waveshed/terrain_dir"
 #: The folders picked with "Folder…" in either tab, most recent first.
@@ -100,8 +102,11 @@ def remember_terrain_dir(path: str) -> None:
 
 
 def settings_terrain_dir() -> str:
-    """Settings → Local terrain dir, "" when unset."""
-    return str(QgsSettings().value(SETTINGS_TERRAIN_DIR_KEY, "") or "").strip()
+    """Settings → Local terrain dir, absolute (``private_dirs.abs_path``:
+    the field takes free text, and the folder ends up in engine jobs), ""
+    when unset."""
+    value = str(QgsSettings().value(SETTINGS_TERRAIN_DIR_KEY, "") or "").strip()
+    return private_dirs.abs_path(value)
 
 
 def combo_folders() -> List[str]:
@@ -112,7 +117,12 @@ def combo_folders() -> List[str]:
     if configured and os.path.isdir(configured):
         folders.append(configured)
     taken = {_norm(p) for p in folders}
-    folders.extend(p for p in recent_terrain_dirs() if _norm(p) not in taken)
+    # Absolute (against QGIS's current directory; a recent entry stored
+    # relative by hand or by an old build): a folder entry ends up in engine
+    # jobs, and the engine runs in its own working directory
+    # (private_dirs.engine_cwd). The stored spelling itself is kept.
+    folders.extend(p if os.path.isabs(p) else private_dirs.abs_path(p)
+                   for p in recent_terrain_dirs() if _norm(p) not in taken)
     return folders
 
 

@@ -36,7 +36,8 @@ from typing import (Any, Callable, Dict, Iterable, List, NamedTuple, Optional,
 
 from osgeo import gdal
 
-from . import abt_index, hashes, run_progress, terrain_index
+from . import (abt_index, hashes, private_dirs, run_progress,
+               terrain_index)
 from .job_builder import VALID_RESOLUTIONS
 from .layer_utils import classify_raster_layer
 
@@ -2137,6 +2138,23 @@ def _missing_path_detail(path: str) -> str:
            f"ancestor: {probe or '<none>'})"
 
 
+#: The engine flags whose value is a file path (aether_converter
+#: ``download|ingest --job-file``, aether_core ``--config``).
+_PATH_FLAGS = ("--job-file", "--config")
+
+
+def absolute_engine_args(args: List[str]) -> List[str]:
+    """*args* with the value of every :data:`_PATH_FLAGS` flag absolute
+    (``private_dirs.abs_path``, against THIS process's current directory).
+    The engine runs in ``private_dirs.engine_cwd()``, where a relative job
+    file would name another file or none. Returns a new list."""
+    out = list(args)
+    for i, arg in enumerate(out[:-1]):
+        if arg in _PATH_FLAGS and isinstance(out[i + 1], str):
+            out[i + 1] = private_dirs.abs_path(out[i + 1])
+    return out
+
+
 def _assert_job_file_readable(args: List[str]) -> None:
     """Raise if a ``--job-file`` / ``--config`` argument names a missing file.
 
@@ -2436,11 +2454,24 @@ def run_converter_streaming(exe: str, args: List[str], on_line: Any,
     arguments point at is not there at launch time — see
     :func:`_assert_job_file_readable`.
 
+    The child runs in :func:`private_dirs.engine_cwd` (security audit
+    2026-12-05: never QGIS's current directory, a project's folder on
+    Windows); a relative *exe* or ``--job-file`` / ``--config`` value is
+    made absolute against this process's current directory first
+    (:func:`absolute_engine_args`).
+
     The run's :class:`StreamTiming` (launch, first and last line, reaped
     exit — ``perf_counter``) is kept per thread for
     :func:`last_stream_timing` once it has ended normally.
     """
     _STREAM_TIMING.last = None
+    if os.path.dirname(exe):
+        # The child runs in private_dirs.engine_cwd(): a relative program
+        # path would be looked up there (POSIX), so resolve it here.
+        exe = os.path.abspath(exe)
+    # Same for the job file: the check below then looks at exactly the file
+    # the engine will open.
+    args = absolute_engine_args(args)
     _assert_job_file_readable(args)
     env = _with_diag_file(env)
     first: Optional[float] = None
@@ -2452,6 +2483,7 @@ def run_converter_streaming(exe: str, args: List[str], on_line: Any,
         bufsize=1,
         text=True, encoding="utf-8", errors="replace",
         env=env,
+        cwd=private_dirs.engine_cwd(),
         creationflags=_SUBPROCESS_FLAGS,
     ) as proc:
         launched = time.perf_counter()
@@ -8352,7 +8384,7 @@ def prepare_terrain(
                 # for a different source, and two concurrent runs must not
                 # share a scratch file the `finally` below deletes.
                 tile_tif = os.path.join(
-                    tempfile.gettempdir(),
+                    private_dirs.scratch_dir(),     # per user (P-7)
                     f"aether_{os.path.basename(pool_dir)}_{os.getpid()}_"
                     f"{t['filename']}.tif",
                 )
@@ -8366,7 +8398,7 @@ def prepare_terrain(
                                    "crs": "EPSG:4326"}]
             else:
                 job["sources"], temps = build_tile_sources(
-                    infos, tile_bbox, tempfile.gettempdir(),
+                    infos, tile_bbox, private_dirs.scratch_dir(),
                     tag=f"{os.path.basename(pool_dir)}_{os.getpid()}_"
                         f"{t['filename']}",
                     output_res_m=t["exact_res_m"], index=src_index,

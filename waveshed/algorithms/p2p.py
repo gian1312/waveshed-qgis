@@ -10,7 +10,6 @@ from __future__ import annotations
 import csv
 import math
 import os
-import tempfile
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -45,6 +44,7 @@ from ..core import terrain_adapter
 from ..core.terrain_adapter import prepare_terrain
 from ..core import api_key
 from ..core import binary_manager as bm
+from ..core import private_dirs
 
 # Enum value lists (index-based for QgsProcessingParameterEnum).
 # SIMPLE_LOSS was removed in 0.2.0; anything that stored an index against the
@@ -308,9 +308,12 @@ class P2PAlgorithm(QgsProcessingAlgorithm):
         dem_layer: QgsRasterLayer = self.parameterAsRasterLayer(
             parameters, self.INPUT_DEM, context,
         )
-        batch_file: Optional[str] = self.parameterAsFile(
+        # Paths absolute against QGIS's current directory: the engine runs
+        # in its own (private_dirs.engine_cwd), where a relative path means
+        # something else.
+        batch_file: Optional[str] = private_dirs.abs_path(self.parameterAsFile(
             parameters, self.BATCH_FILE, context,
-        )
+        ))
         tx_lat: float = self.parameterAsDouble(parameters, self.TX_LAT, context)
         tx_lon: float = self.parameterAsDouble(parameters, self.TX_LON, context)
         tx_height: float = self.parameterAsDouble(parameters, self.TX_HEIGHT, context)
@@ -325,7 +328,8 @@ class P2PAlgorithm(QgsProcessingAlgorithm):
         resolution_idx: int = self.parameterAsEnum(parameters, self.RESOLUTION, context)
         backend_idx: int = self.parameterAsEnum(parameters, self.BACKEND, context)
 
-        output_dir: str = self.parameterAsString(parameters, self.OUTPUT_DIR, context)
+        output_dir: str = private_dirs.abs_path(
+            self.parameterAsString(parameters, self.OUTPUT_DIR, context))
 
         model = _MODELS[model_idx]
         resolution_m = int(_RESOLUTIONS[resolution_idx])
@@ -525,8 +529,10 @@ class P2PAlgorithm(QgsProcessingAlgorithm):
         rx_height: float,
     ) -> str:
         """Write a temporary 2-line batch CSV for single-link analysis."""
+        # In our own per-user scratch folder, never directly in the shared
+        # temp directory under a predictable name (P-7).
         path = os.path.join(
-            tempfile.gettempdir(),
+            private_dirs.scratch_dir(),
             f"aether_p2p_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
         )
         with open(path, "w", newline="", encoding="utf-8") as fh:

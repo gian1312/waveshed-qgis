@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import tempfile
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -106,6 +105,7 @@ from ..core.result_loader import (
     load_best_site_result,
     load_contour_result,
 )
+from ..core import private_dirs
 from . import plain_text
 
 TAG = "Waveshed"
@@ -1962,7 +1962,9 @@ class AltitudeExplorerDock(QgsDockWidget):
 
     @staticmethod
     def _tools_output_dir() -> str:
-        out_dir = os.path.join(tempfile.gettempdir(), "aether_tools")
+        # Per user (P-7): on POSIX a folder of that name another user made,
+        # or a symlink, is not used (private_dirs.user_temp_dir).
+        out_dir = private_dirs.user_temp_dir("aether_tools")
         os.makedirs(out_dir, exist_ok=True)
         return out_dir
 

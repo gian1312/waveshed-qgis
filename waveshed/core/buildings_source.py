@@ -25,10 +25,9 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
-import tempfile
 from typing import Callable, List, Optional, Tuple
 
-from . import hashes
+from . import hashes, private_dirs
 from .terrain_adapter import source_fingerprint
 
 #: Directory name (under the system temp dir) holding cached conversions.
@@ -47,7 +46,9 @@ def fgb_cache_dir() -> str:
     Created on demand. One place, because the name is half of the cache
     identity: four separate spellings of it in the GUI is four caches.
     """
-    out_dir = os.path.join(tempfile.gettempdir(), _FGB_CACHE_DIRNAME)
+    # Per user (P-7): on POSIX a folder of that name another user made, or
+    # a symlink, is not used (private_dirs.user_temp_dir).
+    out_dir = private_dirs.user_temp_dir(_FGB_CACHE_DIRNAME)
     os.makedirs(out_dir, exist_ok=True)
     return out_dir
 

@@ -68,6 +68,7 @@ from ..core.binary_manager import (
 )
 from ..core import api_key
 from ..core import engine_log
+from ..core import private_dirs
 from ..core import terrain_adapter
 
 # Hide console windows on Windows.
@@ -761,14 +762,15 @@ class _SiteAnalysisWorker(QThread):
                     result = None
                 else:
                     result = subprocess.run(  # nosec B603 — aether_export from binary_manager, args are our own
-                        [
+                        [   # absolute: aether_export runs in engine_cwd()
                             export_exe,
-                            "-i", input_file,
-                            "-j", json_sidecar,
-                            "-o", tif_path,
+                            "-i", os.path.abspath(input_file),
+                            "-j", os.path.abspath(json_sidecar),
+                            "-o", os.path.abspath(tif_path),
                         ],
                         capture_output=True,
                         text=True,
+                        cwd=private_dirs.engine_cwd(),
                         creationflags=_SUBPROCESS_FLAGS,
                     )
                 if result is not None and result.returncode != 0:
@@ -2546,6 +2548,9 @@ class SiteAnalysisTab(QWidget):
             return
         # The folder this run uses is the one the next dialog opens with.
         save_output_dir(SITE_OUTPUT_DIR_KEY, output_dir)
+        # The run uses it absolute (against QGIS's current directory): the
+        # engine runs in its own working directory (private_dirs.engine_cwd).
+        output_dir = private_dirs.abs_path(output_dir)
 
         # ---- The engine and the API key have to be there ----
         # Checked before anything else: terrain preparation falls back to the

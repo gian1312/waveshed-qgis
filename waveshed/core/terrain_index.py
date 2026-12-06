@@ -48,7 +48,7 @@ from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tu
 import numpy as np
 from osgeo import gdal
 
-from . import hashes
+from . import hashes, private_dirs
 
 try:
     from osgeo import osr
@@ -1054,6 +1054,7 @@ def run_probe(exe: str, paths: List[str],
                 _probe_command(exe, list_path),
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                 text=True, encoding="utf-8", errors="replace", bufsize=1,
+                cwd=private_dirs.engine_cwd(),
                 creationflags=_SUBPROCESS_FLAGS)
             stop = threading.Event()
             hit = threading.Event()

@@ -11,6 +11,8 @@ import os
 import tempfile
 from typing import List, Optional, Sequence, Tuple
 
+from . import private_dirs
+
 # Resolution values (metres) the plugin offers throughout the UI. aether_core
 # takes resolution_m as a plain f32 (clamped to >= 0.1 m) with no fixed set, so
 # this is a plugin-side convenience list, not an engine constraint. The coarse
@@ -922,6 +924,39 @@ def _non_finite_paths(value, path: str = "") -> List[str]:
     return []
 
 
+#: ``(section, field)`` of every file or folder path in an aether_core job.
+#: :func:`engine_safe_job` makes each absolute.
+JOB_PATH_FIELDS = (
+    ("output", "directory"),
+    ("processing", "terrain_dir"),
+    ("analysis", "batch_file"),
+    ("analysis", "path_file"),
+    ("tx", "az_pattern_file"),
+    ("tx", "el_pattern_file"),
+    ("rx", "az_pattern_file"),
+    ("rx", "el_pattern_file"),
+)
+
+
+def _absolute_job_paths(job_config: dict) -> dict:
+    """*job_config* with every :data:`JOB_PATH_FIELDS` value absolute
+    (``private_dirs.abs_path``: against THIS process's current directory, so
+    a relative folder keeps the meaning it has in QGIS). aether_core runs in
+    ``private_dirs.engine_cwd()``, not in QGIS's current directory, and would
+    resolve a relative path there. Absent, None and empty values stay as they
+    are; the input is not modified."""
+    out = job_config
+    for section, field in JOB_PATH_FIELDS:
+        part = out.get(section)
+        if not isinstance(part, dict) or field not in part:
+            continue
+        value = part[field]
+        fixed = private_dirs.abs_path(value) if isinstance(value, str) else value
+        if fixed != value:
+            out = dict(out, **{section: dict(part, **{field: fixed})})
+    return out
+
+
 def engine_safe_job(job_config: dict) -> dict:
     """Last check before a job reaches aether_core (the website hit both, 2026-11-11).
 
@@ -930,7 +965,11 @@ def engine_safe_job(job_config: dict) -> dict:
       for P2P it is the per-link distance cap (see ``batch_max_range_km``).
     - NaN / infinity cannot be written as JSON the engine reads: refused with the
       field named, instead of a parse error from inside the engine.
+    - Every file / folder path (:data:`JOB_PATH_FIELDS`) is made absolute
+      (security audit 2026-12-05: the engine runs in a private working
+      directory, :func:`private_dirs.engine_cwd`).
     """
+    job_config = _absolute_job_paths(job_config)
     bad = _non_finite_paths(job_config)
     if bad:
         raise ValueError("Job contains an empty or invalid number in: " + ", ".join(bad))

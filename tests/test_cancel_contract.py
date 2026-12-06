@@ -951,7 +951,9 @@ class MapConverterCancel(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             errs, status = self._run_to_ingest(fake_runner, tmp)
-            self.assertEqual(os.path.dirname(seen["job_file"]), tmp)
+            # In our per-user scratch folder under %TEMP% (audit 2026-12-05).
+            self.assertEqual(os.path.dirname(seen["job_file"]),
+                             os.path.join(tmp, "waveshed"))
             self.assertFalse(os.path.exists(seen["job_file"]),
                              "the %TEMP% job file outlived the cancel")
         self.assertEqual(errs, [])

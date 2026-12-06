@@ -65,8 +65,8 @@ from qgis.core import (
 )
 
 from ..core import (openfreemap, osm_buildings, output_estimate,
-                    hashes, process_memory, run_progress, terrain_adapter,
-                    terrain_index)
+                    hashes, private_dirs, process_memory, run_progress,
+                    terrain_adapter, terrain_index)
 from . import layer_picker, plain_text
 from . import terrain_folder_scan
 from ..core.binary_manager import binaries_warning, find_binary, with_details
@@ -727,6 +727,7 @@ def _run_plan(converter_exe: str, bbox: Dict[str, float],
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,  # nosec B603 — engine binary, our args
                               encoding="utf-8", errors="replace",
+                              cwd=private_dirs.engine_cwd(),
                               creationflags=_SUBPROCESS_FLAGS)
     except OSError as exc:
         raise RuntimeError(
@@ -897,7 +898,8 @@ def _build_tile_jobs(
             "sources": sources,
         }
         if spec is not None and spec.file:
-            job["buildings_file"] = spec.file
+            # Absolute: the converter runs in private_dirs.engine_cwd().
+            job["buildings_file"] = private_dirs.abs_path(spec.file)
         if (pbf_dir and spec is not None and spec.osm is not None
                 and spec.osm.members(res, tile)):
             job["buildings_pbf_dir"] = os.path.abspath(pbf_dir)
@@ -2609,7 +2611,7 @@ def _render_tiles_via_qgis(
         res_deg = tile["exact_res_m"] / 111_111.0
         sub_bbox = _expand_bbox(tile_bbox, res_deg * 4.0)
         dest = os.path.join(
-            tempfile.gettempdir(),
+            private_dirs.scratch_dir(),         # per user (P-7)
             f"aether_render_{os.getpid()}_{id(entry)}_{fn}.tif",
         )
         try:
@@ -4609,7 +4611,9 @@ class _MapConverterWorker(QThread):
             self._emit_progress()
 
             os.makedirs(self._output_dir, exist_ok=True)
-            tmp_dir = tempfile.gettempdir()
+            # Scratch files (windowed source copies) in our own per-user
+            # folder, not directly in the shared temp directory (P-7).
+            tmp_dir = private_dirs.scratch_dir()
             # Disk, before anything is written: Phase 2's tiles and copies,
             # the pool tiles downloaded next to them, and the other tiles.
             self._check_disk(
@@ -4774,8 +4778,10 @@ class _MapConverterWorker(QThread):
         if batch is None:
             batch = (slot[-1] if isinstance(slot, tuple) and len(slot) > 1
                      else 0)
+        # Predictable name: in our own per-user folder, never directly in
+        # the shared temp directory (P-7).
         job_file = os.path.join(
-            tempfile.gettempdir(), f"aether_conv_{os.getpid()}_{batch}.json"
+            private_dirs.scratch_dir(), f"aether_conv_{os.getpid()}_{batch}.json"
         )
         # Re-made a statement before the write: the output directory and
         # the scratch temp dir were created in an earlier phase, and a
@@ -5254,12 +5260,14 @@ _WHOLE_FOLDER = "Whole folder (all files)"
 
 
 def _inspect_output_path(folder: str, resolutions: List[int]) -> str:
-    """``%TEMP%/aether_inspect_<folder>_<res>m[+<res>m].tif`` for the Inspect
+    """``%TEMP%/waveshed/aether_inspect_<folder>_<res>m[+<res>m].tif``
+    (``private_dirs.scratch_dir``) for the Inspect
     .abt preview. An older preview of the same choice is replaced; one QGIS
     still holds open (Windows refuses the delete) gets a numbered sibling."""
     base = os.path.basename(os.path.normpath(folder)) or "abt"
     tag = "+".join(f"{r}m" for r in sorted(resolutions))
-    stem = os.path.join(tempfile.gettempdir(), f"aether_inspect_{base}_{tag}")
+    stem = os.path.join(private_dirs.scratch_dir(),  # per user (P-7)
+                        f"aether_inspect_{base}_{tag}")
     path, n = stem + ".tif", 1
     while os.path.exists(path):
         try:

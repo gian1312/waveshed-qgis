@@ -26,6 +26,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from qgis.core import Qgis, QgsMessageLog, QgsSettings
 
+from . import private_dirs
+
 # NOTE: QgsBlockingNetworkRequest and the Qt network classes are imported
 # lazily inside the fetch/download functions so this module stays importable
 # under the lightweight test stubs (which do not provide them).
@@ -317,7 +319,10 @@ def find_binary(name: str) -> str:
     if binary_dir is not None:
         full_path = os.path.join(binary_dir, _binary_name(name))
         if os.path.isfile(full_path):
-            return full_path
+            # Absolute: engines run with their own working directory
+            # (private_dirs.engine_cwd), where a relative program path
+            # (a relative "Binary directory" setting) would name nothing.
+            return os.path.abspath(full_path)
 
     # Fallback: try individual PATH lookup (never the current directory)
     exe = _which(_binary_name(name))
@@ -622,7 +627,8 @@ def read_machine_fingerprint(timeout: float = 10.0) -> str:
         result = subprocess.run(  # nosec B603 — engine binary from binary_manager, args are our own
             [exe, "--fingerprint"],
             capture_output=True, text=True, timeout=timeout, check=False,
-            stdin=subprocess.DEVNULL, creationflags=_no_window_flags(),
+            stdin=subprocess.DEVNULL, cwd=private_dirs.engine_cwd(),
+            creationflags=_no_window_flags(),
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
@@ -1216,12 +1222,13 @@ def _verify_staged_version(staging: str, expected: str) -> None:
     A staged engine that cannot run at all, or reports another version than
     the manifest promised, is never swapped in.
     """
-    exe = os.path.join(staging, _binary_name("aether_core"))
+    exe = os.path.abspath(os.path.join(staging, _binary_name("aether_core")))
     try:
         result = subprocess.run(  # nosec B603 — staged engine binary, args are our own
             [exe, "--version"], capture_output=True, text=True,
             timeout=15, check=False,
-            stdin=subprocess.DEVNULL, creationflags=_no_window_flags(),
+            stdin=subprocess.DEVNULL, cwd=private_dirs.engine_cwd(),
+            creationflags=_no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(
@@ -1689,6 +1696,10 @@ def converter_supports_tile_voids(exe: str) -> bool:
 
 def _probe_exe_version(exe: str, name: str, binary_dir: str,
                        timeout: float) -> Optional[str]:
+    if os.path.dirname(exe):
+        # A path, not a bare name: absolute, because the probe runs in
+        # private_dirs.engine_cwd(), not in QGIS's current directory.
+        exe = os.path.abspath(exe)
     identity = _exe_identity(exe)
     if identity is not None and identity in _VERSION_CACHE:
         return _VERSION_CACHE[identity]
@@ -1702,7 +1713,8 @@ def _probe_exe_version(exe: str, name: str, binary_dir: str,
         result = subprocess.run(  # nosec B603 — engine binary from binary_manager, args are our own
             [exe, "--version"],
             capture_output=True, text=True, timeout=timeout, check=False,
-            stdin=subprocess.DEVNULL, creationflags=_no_window_flags(),
+            stdin=subprocess.DEVNULL, cwd=private_dirs.engine_cwd(),
+            creationflags=_no_window_flags(),
         )
     except subprocess.TimeoutExpired:
         # A fresh .exe is often still being scanned by antivirus on its first

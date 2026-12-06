@@ -160,7 +160,7 @@ class _Case(unittest.TestCase):
                            else ())
                if n.startswith(mct._PHASE2_SCRATCH_PREFIX)
                or n.endswith(".tmp")]
-        return out + sorted(os.listdir(self.temp))
+        return out + conftest.temp_leftovers(self.temp)
 
 
 # ---------------------------------------------------------------------------
@@ -384,8 +384,9 @@ class IngestQueue(_Case):
                                              f"aether_conv_{pid}_2.json"])
         self.assertEqual(len(set(files)), 3)
         self.assertTrue(all(there for _p, there in conv.job_files))
+        # In our per-user scratch folder under %TEMP% (audit 2026-12-05).
         self.assertEqual([os.path.dirname(p) for p, _t in conv.job_files],
-                         [self.temp] * 3)
+                         [os.path.join(self.temp, "waveshed")] * 3)
         self.assertEqual(self.leftovers(), [])
         self.assertIn("Phase 3: 3 tile(s) converted with the whole stack in "
                       "2 batch(es).", r.logs)

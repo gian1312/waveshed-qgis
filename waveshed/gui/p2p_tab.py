@@ -23,7 +23,6 @@ import math
 import os
 import re
 import subprocess
-import tempfile
 from datetime import datetime
 from typing import Any, List, Optional, Tuple
 
@@ -69,6 +68,7 @@ from ..core.binary_manager import (
 )
 from ..core import api_key
 from ..core import engine_log
+from ..core import private_dirs
 from ..core import terrain_adapter
 from ..core.asset_manager import (
     compute_erp, get_assets_dir, list_assets, resolve_assets,
@@ -463,8 +463,10 @@ def _write_temp_batch_csv(
 
     Returns the path to the written file.
     """
+    # In our own per-user scratch folder, never directly in the shared temp
+    # directory under a predictable name (P-7).
     path = os.path.join(
-        tempfile.gettempdir(),
+        private_dirs.scratch_dir(),
         f"aether_p2p_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
     )
     with open(path, "w", newline="", encoding="utf-8") as fh:
@@ -2098,7 +2100,9 @@ class P2PTab(QWidget):
         ) != QMessageBox.StandardButton.Yes:
             return
 
-        output_dir = self.line_output_dir.text().strip()
+        # Absolute (against QGIS's current directory): the engine runs in its
+        # own working directory (private_dirs.engine_cwd).
+        output_dir = private_dirs.abs_path(self.line_output_dir.text().strip())
 
         try:
             params = self._collect_params(batch_entries)
