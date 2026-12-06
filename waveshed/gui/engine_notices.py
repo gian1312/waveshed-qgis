@@ -97,6 +97,11 @@ class EngineNotices:
             self._thread.start()
 
     def on_update_info(self, info) -> None:
+        if info is not None:
+            # The highest version ever offered: what a later, OLDER manifest
+            # is measured against (binary_manager.engine_rollback_from).
+            binary_manager.remember_offered_engine_version(
+                getattr(info, "available", None))
         if not binary_manager.should_notify_update(info):
             return
         binary_manager.mark_update_notified(info.available)

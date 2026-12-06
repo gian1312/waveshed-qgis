@@ -677,6 +677,7 @@ class SettingsDialog(QDialog):
     def _on_update_info(self, manifest: dict, _asset: dict, _eula: str = "") -> None:
         self._btn_check_update.setEnabled(True)
         self._available_version = str(manifest.get("version", "")) or None
+        binary_manager.remember_offered_engine_version(self._available_version)
         self._refresh_engine_version()
 
     def _on_update_err(self, error: str) -> None:
@@ -704,6 +705,12 @@ class SettingsDialog(QDialog):
                           or binary_manager.compare_versions(available, installed) > 0):
             text += "  \u2014 update available (Download Binaries)"
             style = "color: #b35900;"
+        elif (available and installed
+              and binary_manager.compare_versions(available, str(installed)) < 0):
+            # Unusual: Download Binaries asks before stepping back
+            # (_confirm_older_engine).
+            text += "  \u2014 older than the installed engine"
+            style = "color: #b35900;"
         self._engine_version_label.setText(text)
         self._engine_version_label.setStyleSheet(style)
 
@@ -730,6 +737,17 @@ class SettingsDialog(QDialog):
         version = manifest.get("version", "?")
         self._available_version = str(manifest.get("version", "")) or None
         eula_url = manifest.get("eula_url", "") or eula.EULA_URL
+        target = self._binary_dir_edit.text().strip() or binary_manager.DEFAULT_INSTALL_DIR
+
+        # A release OLDER than the engine installed here, or than one this
+        # profile was offered before: asked about first, never installed
+        # silently (binary_manager.engine_rollback_from).
+        newer = binary_manager.engine_rollback_from(self._available_version, target)
+        if newer and not self._confirm_older_engine(str(version), newer):
+            self._btn_download.setEnabled(True)
+            self._refresh_binary_status()
+            return
+        binary_manager.remember_offered_engine_version(self._available_version)
 
         # Advisory: the engine release may want a newer plugin. Allow proceeding.
         if binary_manager.is_plugin_outdated(manifest.get("min_plugin_version")):
@@ -747,7 +765,6 @@ class SettingsDialog(QDialog):
             self._refresh_binary_status()
             return
 
-        target = self._binary_dir_edit.text().strip() or binary_manager.DEFAULT_INSTALL_DIR
         self._download_progress.setValue(0)
         self._download_progress.setVisible(True)
 
@@ -756,6 +773,23 @@ class SettingsDialog(QDialog):
         self._download_thread.finished_ok.connect(self._on_download_ok)
         self._download_thread.finished_err.connect(self._on_download_err)
         self._download_thread.start()
+
+    def _confirm_older_engine(self, offered: str, newer: str) -> bool:
+        """Ask before installing an engine release OLDER than the one
+        installed here or offered to this profile before
+        (``binary_manager.engine_rollback_from``). No is the default. The
+        versions come from the manifest and the engine: plain text."""
+        answer = plain_text.question(
+            self, "Older engine release",
+            f"waveshed.io offers Aether engine {offered}. That is older than "
+            f"version {newer}, which is installed here or was offered to "
+            f"this QGIS profile before.\n\n"
+            f"A release is normally not replaced by an older one. If you did "
+            f"not expect this, choose No.\n\n"
+            f"Install the older version {offered}?",
+            default=QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _confirm_engine_download(
         self, version: str, eula_url: str, eula_text: str = ""

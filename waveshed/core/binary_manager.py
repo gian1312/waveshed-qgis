@@ -1901,6 +1901,65 @@ UPDATE_CHECK_KEY = "waveshed/engine_update_check"
 #: release produces exactly one startup notice.
 UPDATE_NOTIFIED_KEY = "waveshed/engine_update_notified_version"
 
+#: QgsSettings: the highest engine version a verified manifest has offered
+#: this QGIS profile, see :func:`engine_rollback_from`.
+ENGINE_VERSION_SEEN_KEY = "waveshed/engine_version_seen"
+
+_PLAIN_VERSION_RE = re.compile(r"\d+(\.\d+)+")
+
+
+def _plain_version(version: object) -> Optional[str]:
+    """*version* as a dotted number (``0.5.2``), or None for anything else."""
+    text = str(version or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    return text if _PLAIN_VERSION_RE.fullmatch(text) else None
+
+
+def remember_offered_engine_version(version: object) -> None:
+    """Remember the engine *version* a verified manifest offers, when it is
+    higher than every version remembered before. Anything that is not a
+    dotted number is ignored. GUI thread (it writes settings)."""
+    offered = _plain_version(version)
+    if offered is None:
+        return
+    settings = QgsSettings()
+    seen = _plain_version(settings.value(ENGINE_VERSION_SEEN_KEY, ""))
+    if seen is None or compare_versions(offered, seen) > 0:
+        settings.setValue(ENGINE_VERSION_SEEN_KEY, offered)
+
+
+def engine_rollback_from(offered: object,
+                         binary_dir: Optional[str]) -> Optional[str]:
+    """The newer engine version that installing *offered* would step back
+    from, or None when *offered* is no step back.
+
+    A signed manifest stays valid for ever: whoever can replace the
+    published one can put an OLD release back, and with it an engine whose
+    faults are known (security audit 2026-12-05, A2 / P-8). The plugin
+    cannot tell that from a release the vendor withdrew, so it does not
+    refuse: the Settings dialog asks before installing it
+    (``SettingsDialog._confirm_older_engine``). *offered* is compared with
+    the engine installed in *binary_dir* and with the highest version a
+    manifest has offered this profile
+    (:func:`remember_offered_engine_version`).
+    """
+    new = _plain_version(offered)
+    if new is None:
+        return None
+    known = [_plain_version(QgsSettings().value(ENGINE_VERSION_SEEN_KEY, ""))]
+    if (binary_dir and os.path.isdir(binary_dir)
+            and _dir_has_binary(binary_dir, "aether_core")):
+        known.append(_plain_version(installed_engine_version(binary_dir)))
+    newest: Optional[str] = None
+    for version in known:
+        if version and (newest is None
+                        or compare_versions(version, newest) > 0):
+            newest = version
+    if newest is not None and compare_versions(new, newest) < 0:
+        return newest
+    return None
+
 
 def auto_update_check_enabled() -> bool:
     """True unless the user switched the startup update check off."""
