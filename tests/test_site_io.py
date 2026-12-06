@@ -61,7 +61,7 @@ class Aliases(unittest.TestCase):
         self.assertTrue(all(v is None for v in m.values()))
 
     def test_bom_and_punctuation_normalised(self):
-        self.assertEqual(s.normalize_field_name("﻿Height (m)"), "height_m")
+        self.assertEqual(s.normalize_field_name("\ufeffHeight (m)"), "height_m")
 
     def test_unit_guess_from_names(self):
         self.assertEqual(s.auto_mapping(["height_ft"]).height_unit, "ft")
@@ -259,11 +259,60 @@ class SavedSchema(unittest.TestCase):
         for f in s.SAVED_FIELDS:
             self.assertIn(f, s.FIELD_TYPES)
 
+    def test_csv_text_cells_cannot_be_formulas(self):
+        """Audit 2026-12-05 (C-3): a site or asset name from somebody else's
+        file must not become a formula when the saved CSV is opened in a
+        spreadsheet. Numbers keep their sign."""
+        hostile = ["=HYPERLINK(\"http://evil.example\",\"x\")", "=cmd|' /C calc'!A0",
+                   "+1+1", "-2+3", "@SUM(1,1)", "\t=1+1", "\r=1+1"]
+        recs = [s.SiteRecord(-47.5, -8.25, name=n, asset=n, height=-3.0,
+                             az_rotation=-90) for n in hostile]
+        recs.append(s.SiteRecord(1, 2, name="Hill -top =1", asset="a+b"))
+        rows = list(csv.reader(io.StringIO(s.csv_text(recs))))
+        head = rows[0]
+        for n, row in zip(hostile, rows[1:]):
+            cell = dict(zip(head, row))
+            for field in ("name", "asset"):
+                self.assertEqual(cell[field], "'" + n.replace("\r", "\n"), field)
+            # Not a single cell of the row starts like a formula, except numbers.
+            for field, value in cell.items():
+                if value.startswith(s.FORMULA_STARTS):
+                    float(value)                      # raises if it is not a plain number
+                    self.assertTrue(value.startswith("-"), (field, value))
+            self.assertEqual(float(cell["lat"]), -47.5)
+            self.assertEqual(float(cell["lon"]), -8.25)
+            self.assertEqual(float(cell["height_m"]), -3.0)
+            self.assertEqual(float(cell["az_rotation_deg"]), -90.0)
+        # Text that merely contains such a character is written as it is.
+        plain = dict(zip(head, rows[-1]))
+        self.assertEqual((plain["name"], plain["asset"]), ("Hill -top =1", "a+b"))
+        # A carriage return inside a name used to be written bare and broke the
+        # row for csv readers; it is a line feed now, inside a quoted cell.
+        text = s.csv_text([s.SiteRecord(1, 2, name="a\rb\r\nc")])
+        self.assertNotIn("\r", text)
+        self.assertEqual(list(csv.reader(io.StringIO(text)))[1][2], "a\nb\nc")
+
+    def test_saved_names_come_back_as_typed(self):
+        mapping = s.SiteMapping({"name": (s.KIND_FIELD, "name"),
+                                 "asset": (s.KIND_FIELD, "asset")}, "m", "km")
+        for n in ("=x", "+1+1", "-2+3", "@a", "Tower 7", "'quoted'", "'", "''=x", ""):
+            with self.subTest(name=n):
+                rec = s.SiteRecord(47.0, 8.0, name=n, asset=n)
+                rows = list(csv.reader(io.StringIO(s.csv_text([rec]))))
+                attrs = dict(zip(rows[0], rows[1]))
+                back, errors, _ = s.build_record(attrs, 47.0, 8.0, mapping)
+                self.assertEqual(errors, [])
+                self.assertEqual((back.name, back.asset), (n, n))
+        # The one text that does not survive: an apostrophe typed before a formula
+        # character is read as the marker (a name nobody types; the cell is safe).
+        self.assertEqual(s.from_spreadsheet_safe("'=x"), "=x")
+        self.assertEqual(s.spreadsheet_safe("'=x"), "'=x")
+
 
 class Sniff(unittest.TestCase):
 
     def test_semicolon_decimal_comma_bom(self):
-        info = s.sniff_delimited("﻿Lat;Lon;Name\n47,5;8,25;A\n")
+        info = s.sniff_delimited("\ufeffLat;Lon;Name\n47,5;8,25;A\n")
         self.assertEqual((info.delimiter, info.decimal_comma, info.kind),
                          (";", True, "latlon"))
         self.assertEqual((info.y_field, info.x_field), ("Lat", "Lon"))

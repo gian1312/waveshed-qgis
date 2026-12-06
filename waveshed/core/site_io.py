@@ -231,7 +231,7 @@ class SiteMapping:
 def normalize_field_name(name: str) -> str:
     """Lower case, every run of non-alphanumerics → ``_``, trimmed:
     ``"Height (m)"`` → ``"height_m"``, ``"\\ufeffLat"`` → ``"lat"``."""
-    text = (name or "").replace("﻿", "").strip().lower()
+    text = (name or "").replace("\ufeff", "").strip().lower()
     return re.sub(r"[^0-9a-z]+", "_", text).strip("_")
 
 
@@ -488,7 +488,7 @@ def build_record(attrs: Dict[str, Any], lat: float, lon: float,
         errors.append(loc)
 
     name_v = raw("name")
-    name = "" if name_v is None else str(name_v).strip()
+    name = "" if name_v is None else from_spreadsheet_safe(str(name_v).strip())
     if isinstance(name_v, float) and name_v.is_integer():
         name = str(int(name_v))
 
@@ -517,7 +517,7 @@ def build_record(attrs: Dict[str, Any], lat: float, lon: float,
     range_km = DEFAULTS["range"] if r is None else range_to_km(r, mapping.range_unit)
 
     asset_v = raw("asset")
-    asset = "" if asset_v is None else str(asset_v).strip()
+    asset = "" if asset_v is None else from_spreadsheet_safe(str(asset_v).strip())
     if asset and known_assets is not None and asset not in set(known_assets):
         warnings.append(f'asset "{asset}" is not in the assets folder — '
                         "loaded with no asset")
@@ -642,9 +642,37 @@ def csv_text(records: Sequence[SiteRecord]) -> str:
     return buf.getvalue()
 
 
+#: A cell that starts with one of these is a FORMULA to Excel, LibreOffice and
+#: Google Sheets (``=HYPERLINK(...)``, ``=cmd|' /C calc'!A0``, ``@SUM(...)``,
+#: ``+1+1``): the spreadsheet evaluates it when the saved CSV is opened. Site
+#: names and asset names come from files other people made.
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def spreadsheet_safe(text: str) -> str:
+    """*text* as a CSV cell no spreadsheet takes for a formula: a leading
+    apostrophe marks it as text (OWASP "CSV injection"). Only for TEXT cells:
+    numbers are written by :func:`_csv_value` and keep their sign."""
+    return "'" + text if text.startswith(FORMULA_STARTS) else text
+
+
+def from_spreadsheet_safe(text: str) -> str:
+    """Undo :func:`spreadsheet_safe` on load, so a saved name comes back as it
+    was typed: one leading apostrophe is dropped when a formula character
+    follows it."""
+    if len(text) > 1 and text[0] == "'" and text[1:].startswith(FORMULA_STARTS):
+        return text[1:]
+    return text
+
+
 def _csv_value(v: Any) -> str:
     if isinstance(v, float):
         return f"{v:g}" if abs(v) < 1e15 else repr(v)
+    if isinstance(v, str):
+        # A bare carriage return is written unquoted (the line terminator is
+        # "\n") and breaks the row for every reader: it becomes a line feed,
+        # which the writer quotes.
+        return spreadsheet_safe(v.replace("\r\n", "\n").replace("\r", "\n"))
     return str(v)
 
 
@@ -713,7 +741,7 @@ class DelimitedInfo:
 def sniff_delimited(text: str) -> DelimitedInfo:
     """Delimiter (``,`` ``;`` tab), decimal comma and coordinate columns of
     a delimited file's first lines (*text*, BOM allowed)."""
-    text = text.lstrip("﻿")
+    text = text.lstrip("\ufeff")
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if not lines:
         return DelimitedInfo(",", False, None, None, "", [], "the file is empty")
@@ -942,7 +970,7 @@ def read_layer_sites(layer, mapping: SiteMapping, *,
         name_src = mapping.source("name")
         name = ""
         if name_src[0] == KIND_FIELD and not is_null(attrs.get(name_src[1])):
-            name = str(attrs.get(name_src[1])).strip()
+            name = from_spreadsheet_safe(str(attrs.get(name_src[1])).strip())
         if err:
             label = _feature_label(feat.id(), name, 0, 1, noun)
             result.skipped.append((label, err))
