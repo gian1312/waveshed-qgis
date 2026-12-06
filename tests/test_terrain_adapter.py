@@ -2290,6 +2290,16 @@ class _FakeStreamProc:
         pass
 
 
+def _NO_ENGINE_TMPDIR():
+    """The environment tests below compare what the child gets exactly. Where
+    the temp folder is shared (this container's /tmp), every engine child
+    also gets a TMPDIR of the user's own (``private_dirs.engine_env``, tested
+    in test_engine_cwd.py); taken out here so these tests say the same on
+    every machine."""
+    return mock.patch.object(ta.private_dirs, "engine_env",
+                             side_effect=lambda env=None: env)
+
+
 class TestRunConverterStreaming(unittest.TestCase):
     """The ONE subprocess runner: streaming, exit code, cancel."""
 
@@ -2297,7 +2307,8 @@ class TestRunConverterStreaming(unittest.TestCase):
         # Every launch sets AETHER_DIAG_FILE under the cache: a private one.
         self._tmp = tempfile.TemporaryDirectory(prefix="ws_run_")
         self._patches = [mock.patch.object(ta, "get_cache_dir", return_value=self._tmp.name),
-                         mock.patch.object(ta, "_diag_announced", None)]
+                         mock.patch.object(ta, "_diag_announced", None),
+                         _NO_ENGINE_TMPDIR()]
         for p in self._patches:
             p.start()
 
@@ -2352,6 +2363,27 @@ class TestRunConverterStreaming(unittest.TestCase):
                                            env={"A": "1", "AETHER_DIAG_FILE": "own.log"})
         self.assertEqual(_FakeStreamProc.last.kwargs.get("env"),
                          {"A": "1", "AETHER_DIAG_FILE": "own.log"})
+
+    def test_the_engines_own_temp_folder_is_added_last(self):
+        """What the child gets went through ``private_dirs.engine_env`` AFTER
+        the diagnostics variable was added: its answer is the environment."""
+        seen = []
+
+        def own_tmp(env=None):
+            seen.append(dict(env))
+            return dict(env, TMPDIR="/own/tmp")
+
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "c.json")
+            open(cfg, "w").close()
+            with mock.patch.object(ta.subprocess, "Popen", _FakeStreamProc), \
+                 mock.patch.object(ta.private_dirs, "engine_env", side_effect=own_tmp):
+                ta.run_converter_streaming("/bin/core", ["--config", cfg],
+                                           lambda _l: None, env={"A": "1"})
+        diag = {"A": "1", "AETHER_DIAG_FILE": ta.diag_file_path()}
+        self.assertEqual(seen, [diag])
+        self.assertEqual(_FakeStreamProc.last.kwargs.get("env"),
+                         dict(diag, TMPDIR="/own/tmp"))
 
 
 class TestOneWindowsGate(unittest.TestCase):
@@ -2410,7 +2442,8 @@ class TestConverterDiagnosticsFile(unittest.TestCase):
         self._patches = [mock.patch.dict(os.environ, {"PYTHONIOENCODING": "utf-8"}),
                          mock.patch.object(ta, "get_cache_dir", return_value=self.cache),
                          mock.patch.object(ta, "_diag_announced", None),
-                         mock.patch.object(ta, "_log", side_effect=self.logs.append)]
+                         mock.patch.object(ta, "_log", side_effect=self.logs.append),
+                         _NO_ENGINE_TMPDIR()]
         for p in self._patches:
             p.start()
 

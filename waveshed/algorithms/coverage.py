@@ -410,6 +410,7 @@ class CoverageAlgorithm(QgsProcessingAlgorithm):
                 capture_output=True,
                 text=True,
                 cwd=private_dirs.engine_cwd(),
+                env=private_dirs.engine_env(),
                 creationflags=_SUBPROCESS_FLAGS,
             )
 

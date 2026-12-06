@@ -1055,6 +1055,7 @@ def run_probe(exe: str, paths: List[str],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                 text=True, encoding="utf-8", errors="replace", bufsize=1,
                 cwd=private_dirs.engine_cwd(),
+                env=private_dirs.engine_env(),
                 creationflags=_SUBPROCESS_FLAGS)
             stop = threading.Event()
             hit = threading.Event()

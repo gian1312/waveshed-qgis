@@ -628,6 +628,7 @@ def read_machine_fingerprint(timeout: float = 10.0) -> str:
             [exe, "--fingerprint"],
             capture_output=True, text=True, timeout=timeout, check=False,
             stdin=subprocess.DEVNULL, cwd=private_dirs.engine_cwd(),
+            env=private_dirs.engine_env(),
             creationflags=_no_window_flags(),
         )
     except subprocess.TimeoutExpired as exc:
@@ -1228,6 +1229,7 @@ def _verify_staged_version(staging: str, expected: str) -> None:
             [exe, "--version"], capture_output=True, text=True,
             timeout=15, check=False,
             stdin=subprocess.DEVNULL, cwd=private_dirs.engine_cwd(),
+            env=private_dirs.engine_env(),
             creationflags=_no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -1714,6 +1716,7 @@ def _probe_exe_version(exe: str, name: str, binary_dir: str,
             [exe, "--version"],
             capture_output=True, text=True, timeout=timeout, check=False,
             stdin=subprocess.DEVNULL, cwd=private_dirs.engine_cwd(),
+            env=private_dirs.engine_env(),
             creationflags=_no_window_flags(),
         )
     except subprocess.TimeoutExpired:

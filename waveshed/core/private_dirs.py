@@ -25,6 +25,11 @@ there; a folder is therefore used only when it is a real directory owned by
 the current user and not writable by group or others, else a fresh
 ``mkdtemp`` folder is used for the rest of the session. On Windows ``%TEMP%``
 is per user and the plain path is returned.
+
+:func:`engine_env` — the engine keeps files of its own under the temp
+directory by fixed name (its GPU pipeline cache and probe record). Where that
+directory is shared with other users, the children get ``TMPDIR`` pointing
+at a folder of ours instead (audit finding E1).
 """
 
 from __future__ import annotations
@@ -37,10 +42,15 @@ import stat
 import sys
 import tempfile
 import threading
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 #: Prefix of the engine working directory (``tempfile.mkdtemp``).
 ENGINE_CWD_PREFIX = "waveshed-engine-"
+
+#: Our folder (under the system temp directory) for the engines' own temp
+#: files, see :func:`engine_env`. Not below :data:`ENGINE_CWD_PREFIX`: it is
+#: kept between sessions, the working directory is not.
+ENGINE_TMP_DIRNAME = "waveshed-engine-tmp"
 
 #: The plugin's own per-user scratch folder for single temp files (job files,
 #: batch CSVs, rendered tiles), under the system temp directory.
@@ -204,6 +214,37 @@ def scratch_dir() -> str:
     return path
 
 
+def engine_env(env: Optional[Mapping[str, str]] = None) -> Optional[Mapping[str, str]]:
+    """The environment for an engine child: *env* (None: this process's own),
+    with ``TMPDIR`` set to a folder of ours where the temp directory is
+    shared with other users.
+
+    aether_core keeps its GPU pipeline cache (``aether_pipeline_cache/``) and
+    its GPU probe record (``gpu_probe.json``) directly under the temp
+    directory, by fixed name. In a shared ``/tmp`` another user can create
+    either one first: the engine then hands that user's bytes to the GPU
+    driver as a pipeline cache, or writes through a link that user placed
+    (audit 2026-12-05, E1). The engine takes the temp directory from
+    ``TMPDIR``, so the children get :func:`user_temp_dir` of
+    :data:`ENGINE_TMP_DIRNAME` — kept between sessions, like the cache it
+    holds.
+
+    Nothing is changed (*env* is returned as it is, None stays None) on
+    Windows, where the temp directory is per user, and wherever it already
+    is ours alone: macOS, a private ``TMPDIR``. Nor when our folder cannot
+    be made: a missing mitigation must not stop a run.
+    """
+    if _is_windows() or _private_dir_ok(os.path.abspath(tempfile.gettempdir())):
+        return env
+    try:
+        own = user_temp_dir(ENGINE_TMP_DIRNAME)
+    except OSError:
+        return env
+    out = dict(os.environ if env is None else env)
+    out["TMPDIR"] = own
+    return out
+
+
 def _reset_for_tests() -> None:
     """Forget the session's choices (tests only)."""
     global _engine_cwd
@@ -212,5 +253,6 @@ def _reset_for_tests() -> None:
         _temp_dirs.clear()
 
 
-__all__ = ["ENGINE_CWD_PREFIX", "SCRATCH_DIRNAME", "abs_path", "engine_cwd",
-           "scratch_dir", "user_temp_dir"]
+__all__ = ["ENGINE_CWD_PREFIX", "ENGINE_TMP_DIRNAME", "SCRATCH_DIRNAME",
+           "abs_path", "engine_cwd", "engine_env", "scratch_dir",
+           "user_temp_dir"]

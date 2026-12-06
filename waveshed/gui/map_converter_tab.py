@@ -728,6 +728,7 @@ def _run_plan(converter_exe: str, bbox: Dict[str, float],
         proc = subprocess.run(cmd, capture_output=True, text=True,  # nosec B603 — engine binary, our args
                               encoding="utf-8", errors="replace",
                               cwd=private_dirs.engine_cwd(),
+                              env=private_dirs.engine_env(),
                               creationflags=_SUBPROCESS_FLAGS)
     except OSError as exc:
         raise RuntimeError(

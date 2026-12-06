@@ -2458,7 +2458,8 @@ def run_converter_streaming(exe: str, args: List[str], on_line: Any,
     2026-12-05: never QGIS's current directory, a project's folder on
     Windows); a relative *exe* or ``--job-file`` / ``--config`` value is
     made absolute against this process's current directory first
-    (:func:`absolute_engine_args`).
+    (:func:`absolute_engine_args`). Its own temp files go to a folder of
+    ours where the temp directory is shared (:func:`private_dirs.engine_env`).
 
     The run's :class:`StreamTiming` (launch, first and last line, reaped
     exit — ``perf_counter``) is kept per thread for
@@ -2482,7 +2483,7 @@ def run_converter_streaming(exe: str, args: List[str], on_line: Any,
         stderr=subprocess.STDOUT,
         bufsize=1,
         text=True, encoding="utf-8", errors="replace",
-        env=env,
+        env=private_dirs.engine_env(env),
         cwd=private_dirs.engine_cwd(),
         creationflags=_SUBPROCESS_FLAGS,
     ) as proc:

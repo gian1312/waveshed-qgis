@@ -1,6 +1,6 @@
 """Engine children run in a private working directory; every path they get
-is absolute; our temp folders are per user (security audit 2026-12-05,
-findings P-6, C-11, P-7).
+is absolute; our temp folders are per user, and so is the engines' own temp
+folder (security audit 2026-12-05, findings P-6, C-11, P-7, E1).
 
 An engine process used to inherit QGIS's current directory — on Windows the
 folder a project was opened from — where it looks for programs it runs by
@@ -113,13 +113,17 @@ class EveryEngineLaunchHasThePrivateCwd(unittest.TestCase):
         # The eight launch sites the audit found (a new one must be added
         # here AND pass cwd=).
         self.assertEqual(len(engine), 8, [f"{f}:{n}" for f, n, _c, _s in engine])
-        missing = []
+        missing, no_env = [], []
         for f, n, node, _src in engine:
             kw = {k.arg: ast.unparse(k.value) for k in node.keywords}
             if kw.get("cwd") != "private_dirs.engine_cwd()":
                 missing.append(f"{f}:{n}")
+            if not kw.get("env", "").startswith("private_dirs.engine_env("):
+                no_env.append(f"{f}:{n}")
         self.assertEqual(missing, [], "engine launches without "
                          "cwd=private_dirs.engine_cwd()")
+        self.assertEqual(no_env, [], "engine launches without "
+                         "env=private_dirs.engine_env(...)")
         system = [c for c in calls if c not in engine]
         self.assertEqual(len(system), 3)   # taskkill, xattr, vulkaninfo
 
@@ -606,6 +610,125 @@ class PerUserTempFolders(unittest.TestCase):
         from waveshed.gui.altitude_explorer import AltitudeExplorerDock
         self.assertTrue(os.path.basename(AltitudeExplorerDock._tools_output_dir())
                         .startswith("aether_tools-"))
+
+
+# ---------------------------------------------------------------------------
+# 4. The engines' own temp files go to a folder of ours (E1)
+# ---------------------------------------------------------------------------
+
+@unittest.skipUnless(_POSIX, "POSIX ownership and mode checks")
+class EngineTempFolder(unittest.TestCase):
+    """aether_core keeps ``aether_pipeline_cache/`` and ``gpu_probe.json``
+    under the temp directory by fixed name and reads that directory from
+    ``TMPDIR``: in a shared temp directory the children get ours."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="systmp-"))
+        self._patch = mock.patch.object(tempfile, "tempdir", self.tmp)
+        self._patch.start()
+        pd._reset_for_tests()
+
+    def tearDown(self):
+        self._patch.stop()
+        pd._reset_for_tests()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _share(self):
+        os.chmod(self.tmp, 0o1777)                # like /tmp
+
+    def test_shared_temp_directory_gets_our_own_folder(self):
+        self._share()
+        env = pd.engine_env()
+        own = os.path.join(self.tmp, "waveshed-engine-tmp")
+        self.assertEqual(env["TMPDIR"], own)
+        st = os.lstat(own)
+        self.assertTrue(stat.S_ISDIR(st.st_mode))
+        self.assertEqual(stat.S_IMODE(st.st_mode) & 0o077, 0)
+        # Everything else is this process's environment, untouched.
+        self.assertEqual({k: v for k, v in env.items() if k != "TMPDIR"},
+                         {k: v for k, v in os.environ.items() if k != "TMPDIR"})
+        # The same folder on the next call and in the next session: the
+        # pipeline cache in it is found again.
+        pd._reset_for_tests()
+        self.assertEqual(pd.engine_env()["TMPDIR"], own)
+
+    def test_a_given_environment_is_extended_not_modified(self):
+        self._share()
+        given = {"AETHER_LICENSE": "key", "TMPDIR": "/somewhere/shared"}
+        env = pd.engine_env(given)
+        self.assertEqual(env, {"AETHER_LICENSE": "key",
+                               "TMPDIR": os.path.join(self.tmp,
+                                                      "waveshed-engine-tmp")})
+        self.assertEqual(given, {"AETHER_LICENSE": "key",
+                                 "TMPDIR": "/somewhere/shared"})
+
+    def test_a_folder_somebody_else_made_first_is_not_used(self):
+        self._share()
+        planted = os.path.join(self.tmp, "waveshed-engine-tmp")
+        os.mkdir(planted)
+        os.chmod(planted, 0o777)
+        own = pd.engine_env()["TMPDIR"]
+        self.assertNotEqual(own, planted)
+        self.assertTrue(os.path.basename(own).startswith("waveshed-engine-tmp-"))
+        self.assertEqual(stat.S_IMODE(os.lstat(own).st_mode) & 0o077, 0)
+
+    def test_a_private_temp_directory_is_left_alone(self):
+        # macOS (/var/folders/…/T), pam_tmpdir, a TMPDIR of the user's own.
+        self.assertIsNone(pd.engine_env())
+        given = {"A": "1"}
+        self.assertIs(pd.engine_env(given), given)
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_windows_is_left_alone(self):
+        self._share()
+        given = {"A": "1"}
+        with mock.patch.object(pd.sys, "platform", "win32"):
+            self.assertIsNone(pd.engine_env())
+            self.assertIs(pd.engine_env(given), given)
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_a_folder_that_cannot_be_made_does_not_stop_the_run(self):
+        self._share()
+        given = {"A": "1"}
+        with mock.patch.object(pd, "user_temp_dir", side_effect=OSError("full")):
+            self.assertIsNone(pd.engine_env())
+            self.assertIs(pd.engine_env(given), given)
+
+    def test_the_launches_pass_it(self):
+        self._share()
+        own = os.path.join(self.tmp, "waveshed-engine-tmp")
+        calls = []
+
+        class _Proc:
+            def __init__(self, cmd, **kwargs):
+                import io
+                calls.append((cmd, kwargs))
+                self.stdout = io.StringIO("")
+                self.returncode = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with _InDir() as d:
+            open(os.path.join(d, "job.json"), "w").close()
+            with mock.patch.object(ta.subprocess, "Popen", _Proc):
+                ta.run_converter_streaming(
+                    "/bin/core", ["--config", "job.json"], lambda _l: None,
+                    env={"AETHER_LICENSE": "key"})
+        env = calls[0][1]["env"]
+        self.assertEqual(env["TMPDIR"], own)
+        self.assertEqual(env["AETHER_LICENSE"], "key")   # the caller's own stay
+
+        runs = []
+        done = subprocess.CompletedProcess([], 0, stdout="a" * 64, stderr="")
+        with mock.patch.object(bm, "find_binary", return_value="/x/aether_core"), \
+                mock.patch.object(bm.subprocess, "run", _recorder(runs, done)):
+            bm.read_machine_fingerprint()
+        self.assertEqual(runs[0][1]["env"]["TMPDIR"], own)
+        self.assertEqual(runs[0][1]["env"].get("PATH"), os.environ.get("PATH"))
 
 
 class WindowsKeepsThePlainPath(unittest.TestCase):
