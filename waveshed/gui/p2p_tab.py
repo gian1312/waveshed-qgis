@@ -1025,7 +1025,10 @@ class P2PTab(QWidget):
             asset = self._lookup_asset(name)
         enabled, tip = az_rotation_state(name, asset)
         spin.setEnabled(enabled)
-        spin.setToolTip(tip)
+        # The tip can carry the asset's name, text from a file in a folder a
+        # team may share: escaped, a tooltip renders rich text (audit
+        # 2026-12-05, P-4).
+        spin.setToolTip(plain_text.rich_escaped(tip))
 
     def _on_asset_changed(self, name: str) -> None:
         """Fill frequency and ERP (and, for a single link, Site A's height

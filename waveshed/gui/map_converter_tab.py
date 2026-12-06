@@ -6187,7 +6187,11 @@ class MapConverterTab(QWidget):
         item = QTableWidgetItem(text)
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         if tooltip:
-            item.setToolTip(tooltip)
+            # A tooltip renders rich text as soon as it looks like HTML, and
+            # this one is a layer source: text from the project file. An
+            # <img src="//host/x"> in it was fetched on hover (audit
+            # 2026-12-05, P-3). Escaped: shown as typed.
+            item.setToolTip(plain_text.rich_escaped(tooltip))
         self._table.setItem(row, col, item)
 
     # ------------------------------------------------------------------

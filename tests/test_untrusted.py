@@ -152,5 +152,47 @@ class EulaFetch(unittest.TestCase):
         cls.assert_not_called()
 
 
+class TooltipsShowTextAsTyped(unittest.TestCase):
+    """A tooltip renders rich text as soon as its text looks like HTML. Two
+    tooltips took text from outside as it came (audit 2026-12-05, P-3 and
+    P-4): hovering fetched the image it named. Both are escaped now; the
+    fetch itself is measured with real Qt for the helper they use
+    (tests/test_untrusted_text_real.py)."""
+
+    HOSTILE = 'DEM<img src="//127.0.0.1/share/x.png">'
+
+    def _assert_escaped(self, tip):
+        self.assertTrue(tip.startswith("<qt>") and tip.endswith("</qt>"), tip)
+        self.assertNotIn("<img", tip)
+        self.assertIn("&lt;img src=&quot;//127.0.0.1/share/x.png&quot;&gt;", tip)
+
+    def test_map_converter_source_cell(self):
+        # The tooltip is the layer's source: text from the project file.
+        import waveshed.gui.map_converter_tab as mct
+        tab = mock.Mock()
+        source = "type=xyz&url=https://tiles.example/{z}/{x}/{y}.png?" + self.HOSTILE
+        with mock.patch.object(mct, "QTableWidgetItem") as item_cls:
+            mct.MapConverterTab._set_cell(tab, 0, 1, "tiles", source)
+            self._assert_escaped(item_cls.return_value.setToolTip.call_args.args[0])
+            self.assertIn("https://tiles.example/{z}/{x}/{y}.png?DEM",
+                          item_cls.return_value.setToolTip.call_args.args[0])
+            item_cls.reset_mock()
+            mct.MapConverterTab._set_cell(tab, 0, 2, "EPSG:4326")
+            item_cls.return_value.setToolTip.assert_not_called()
+
+    def test_p2p_az_rotation_tip_names_the_asset(self):
+        # The tip carries the asset's name: text from a file in the assets
+        # folder, which a team may share.
+        import waveshed.gui.p2p_tab as p2p
+        for asset in ({"name": self.HOSTILE}, None):   # no pattern / missing
+            spin, combo = mock.Mock(), mock.Mock()
+            combo.currentText.return_value = self.HOSTILE
+            tab = mock.Mock(spin_az_rotation=spin, combo_asset=combo)
+            tab._lookup_asset.return_value = asset
+            p2p.P2PTab._update_az_rotation(tab)
+            spin.setEnabled.assert_called_once_with(False)
+            self._assert_escaped(spin.setToolTip.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()
