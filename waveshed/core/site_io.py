@@ -833,6 +833,12 @@ def open_source_layer(path: str, xy_crs: str = "EPSG:4326"):
         crs = "EPSG:4326" if info.kind == "latlon" else xy_crs
         layer = QgsVectorLayer(delimited_uri(path, info, crs), base, "delimitedtext")
     else:
+        from . import gdal_guard
+        hidden = gdal_guard.disguise(path, vector=True)
+        if hidden:
+            # An OGR virtual source saved as sites.gpkg: opening it would
+            # open what it names (audit 2026-12-05, P-2).
+            return None, f"{base} was not opened: {hidden}.", None
         layer = QgsVectorLayer(path, base, "ogr")
         info = None
     if not layer.isValid():

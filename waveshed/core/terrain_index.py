@@ -48,7 +48,7 @@ from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tu
 import numpy as np
 from osgeo import gdal
 
-from . import hashes, private_dirs
+from . import gdal_guard, hashes, private_dirs
 
 try:
     from osgeo import osr
@@ -816,6 +816,12 @@ def probe_file(path: str, siblings: Optional[set] = None,
                              "reason": ""}
     if st is not None:
         entry["size"], entry["mtime_ns"] = st
+    # Not what its name says (a VRT or WMS description saved as dem.tif):
+    # never opened, GDAL would open what it names (audit 2026-12-05, P-2).
+    hidden = gdal_guard.disguise(path)
+    if hidden:
+        entry["reason"] = hidden + " \u2014 not opened"
+        return entry
     gdal.PushErrorHandler("CPLQuietErrorHandler")
     try:
         gdal.ErrorReset()
@@ -2177,6 +2183,8 @@ def _chunk_has_void(a: np.ndarray, nodata: Optional[float], scale: float,
 
 def _first_band(path: str) -> Tuple[Any, Any]:
     """``(dataset, band 1)`` of *path*, or ``(None, None)``."""
+    if gdal_guard.disguise(path):
+        return (None, None)
     try:
         ds = gdal.Open(path, gdal.GA_ReadOnly)
     except Exception:  # noqa: BLE001 — exceptions mode on in the host

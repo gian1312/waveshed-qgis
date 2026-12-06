@@ -36,7 +36,7 @@ from typing import (Any, Callable, Dict, Iterable, List, NamedTuple, Optional,
 
 from osgeo import gdal
 
-from . import (abt_index, hashes, private_dirs, run_progress,
+from . import (abt_index, gdal_guard, hashes, private_dirs, run_progress,
                terrain_index)
 from .job_builder import VALID_RESOLUTIONS
 from .layer_utils import classify_raster_layer
@@ -4282,6 +4282,7 @@ def source_file_info(path: str, crs_authid: Optional[str] = None,
     """
     from qgis.core import QgsCoordinateReferenceSystem
 
+    gdal_guard.require(path)
     ds = gdal.Open(path, gdal.GA_ReadOnly)
     if ds is None:
         raise RuntimeError(
@@ -4405,6 +4406,7 @@ def materialize_for_converter(
     Shared by both terrain paths (Site Analysis and the Map Converter tab).
     Returns *dest*. Failure is a hard error naming the file.
     """
+    gdal_guard.require(path)
     src: Any = path
     if unscale:
         src = gdal.Translate("", path, format="VRT", unscale=True,

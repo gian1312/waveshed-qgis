@@ -88,7 +88,9 @@ def reduce_best_site(arrays):
 
 def _open(path: str):
     from osgeo import gdal
+    from . import gdal_guard
     gdal.UseExceptions()
+    gdal_guard.require(path)
     ds = gdal.Open(path)
     if ds is None:
         raise RuntimeError(f"Could not open raster: {path}")
@@ -172,6 +174,7 @@ def merge_best_site(
     horizontal strips, so no full-size copy of an input exists at any point.
     """
     from osgeo import gdal
+    from . import gdal_guard
     import numpy as np
 
     if len(inputs) < 2:
@@ -230,6 +233,7 @@ def merge_best_site(
     for idx, (path, _label) in enumerate(inputs):
         if should_cancel is not None and should_cancel():
             raise MergeCanceled()
+        gdal_guard.require(path)
         vrt = gdal.Warp("", path, options=warp_opts)
         if vrt is None:
             raise RuntimeError(f"Failed to align raster: {path}")
@@ -329,7 +333,10 @@ def amsl_terrain_of(path: str) -> Optional[str]:
     from osgeo import gdal
 
     try:
+        from . import gdal_guard
         gdal.UseExceptions()
+        if gdal_guard.disguise(path):
+            return None
         ds = gdal.Open(path)
         if ds is None:
             return None
@@ -441,6 +448,7 @@ def build_amsl_raster(
         can be told apart from one built over different elevation data.
     """
     from osgeo import gdal
+    from . import gdal_guard
     import numpy as np
 
     gdal.UseExceptions()
@@ -471,6 +479,7 @@ def build_amsl_raster(
         # Only when the source declares one: handing gdal.Warp an empty dstSRS
         # is an error, not a "leave it alone".
         warp_kwargs["dstSRS"] = projection
+    gdal_guard.require(terrain_path)
     terrain_vrt = gdal.Warp("", terrain_path,
                             options=gdal.WarpOptions(**warp_kwargs))
     if terrain_vrt is None:

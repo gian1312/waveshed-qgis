@@ -95,6 +95,9 @@ def _open_layer(path: str, layer_name: str = ""):
     """
     try:
         from osgeo import ogr
+        from . import gdal_guard
+        if gdal_guard.disguise(path, vector=True):
+            return None, None             # not what its name says (P-2)
         ds = ogr.Open(path)
         if ds is None:
             return None, None
@@ -204,10 +207,15 @@ def _convert_to_fgb(src_path: str, out_dir: str, src_crs: str = "",
     """
     try:
         from osgeo import gdal
+        from . import gdal_guard
         out_path = os.path.join(
             out_dir, _fgb_cache_name(src_path, src_crs, layer_name))
         if os.path.exists(out_path):
             return out_path
+        # An OGR virtual source or a WFS description saved as .gpkg / .shp /
+        # .geojson: never opened (audit 2026-12-05, P-2). The reason is
+        # logged by the handler below.
+        gdal_guard.require(src_path, vector=True)
 
         # Convert under a temp name and rename on success, so a conversion that
         # fails or is interrupted cannot leave a partial .fgb behind that the

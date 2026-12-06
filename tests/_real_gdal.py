@@ -37,15 +37,18 @@ HAVE_GDAL = GDAL is not None and hasattr(GDAL, "PushErrorHandler")
 
 @contextlib.contextmanager
 def real_gdal():
-    """Patch the real gdal/osr into terrain_index and terrain_adapter."""
-    from waveshed.core import terrain_adapter, terrain_index
+    """Patch the real gdal/osr into terrain_index, terrain_adapter and the
+    disguise guard (gdal_guard: so every real-GDAL test also shows that an
+    honest file passes it)."""
+    from waveshed.core import gdal_guard, terrain_adapter, terrain_index
     stubs = {name: mod for name, mod in sys.modules.items()
              if name == "osgeo" or name.startswith("osgeo.")}
     sys.modules.update(_REAL_MODULES)
     try:
         with mock.patch.object(terrain_index, "gdal", GDAL), \
              mock.patch.object(terrain_index, "osr", OSR), \
-             mock.patch.object(terrain_adapter, "gdal", GDAL):
+             mock.patch.object(terrain_adapter, "gdal", GDAL), \
+             mock.patch.object(gdal_guard, "gdal", GDAL):
             yield GDAL, OSR
     finally:
         for name in [n for n in list(sys.modules)

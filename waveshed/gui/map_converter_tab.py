@@ -5994,6 +5994,9 @@ class MapConverterTab(QWidget):
                         if fn.lower().endswith((".fgb", ".shp", ".gpkg", ".geojson")):
                             target = os.path.join(path, fn)
                             break
+            from ..core import gdal_guard
+            if gdal_guard.disguise(target, vector=True):
+                return None               # not what its name says (P-2)
             tmp = QgsVectorLayer(target, "tmp", "ogr")
             if tmp.isValid() and tmp.crs().isValid():
                 return tmp.crs().authid()
