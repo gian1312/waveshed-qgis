@@ -62,6 +62,8 @@ data/torture/
 *.qgz
 *.qgs~
 *.qgd
+# QGIS writes its style database into the folder it is started from
+symbology-style.db
 
 # Local scratch (logs, screenshots)
 tmp/
