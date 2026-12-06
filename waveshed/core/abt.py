@@ -167,6 +167,8 @@ def read_tile(header: TileHeader):
     pad = max(0, header.stride - row_bytes)
     try:
         with open(header.path, "rb") as handle:
+            if not _body_fits(handle, header):
+                return None
             handle.seek(HEADER_SIZE)
             grid = np.zeros((size, size), dtype=np.int16)
             for row in range(size):
@@ -179,6 +181,20 @@ def read_tile(header: TileHeader):
         return grid
     except (OSError, ValueError):
         return None
+
+
+def _body_fits(handle: Any, header: TileHeader) -> bool:
+    """False when the file is shorter than the rows its header promises: a
+    truncated tile, or a forged one.
+
+    Asked BEFORE anything is allocated or read. ``size`` is 16 bits taken
+    from the file: a header that says 65535 made ``read_tile`` reserve 8 GB
+    (and ``read_tile_rows`` ask for a read of that size) for a file of a few
+    bytes, which a terrain folder from somebody else can contain.
+    """
+    row_bytes, stride = _row_layout(header)
+    need = (header.size - 1) * stride + row_bytes
+    return os.fstat(handle.fileno()).st_size - HEADER_SIZE >= need
 
 
 def _row_runs(rows: Sequence[int]) -> List[Tuple[int, int]]:
@@ -216,9 +232,11 @@ def read_tile_rows(header: TileHeader, rows: Sequence[int]):
 
     size = header.size
     row_bytes, stride = _row_layout(header)
-    out = np.empty((len(rows), size), dtype=np.int16)
     try:
         with open(header.path, "rb") as handle:
+            if len(rows) > size or not _body_fits(handle, header):
+                return None
+            out = np.empty((len(rows), size), dtype=np.int16)
             at = 0
             for first, n in _row_runs(rows):
                 if first < 0 or first + n > size:

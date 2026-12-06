@@ -13,6 +13,7 @@ import os
 import tempfile
 import time
 import unittest
+import zlib
 from unittest import mock
 
 from waveshed.core import openfreemap as ofm
@@ -137,6 +138,65 @@ class TestTileCheck(unittest.TestCase):
         for name, data in cases.items():
             with self.subTest(name):
                 self.assertIsNotNone(ofm.tile_problem(data), name)
+
+
+class TestTileSizeBounds(unittest.TestCase):
+    """Audit 2026-12-05 (P-9): an answer that is no tile must not be held in
+    memory whole. A gzip body unpacks to a thousand times its size."""
+
+    def test_a_gzip_bomb_is_refused_without_being_unpacked(self):
+        import gzip
+        bomb = gzip.compress(b"\0" * (8 * 1024 * 1024))       # 8 MiB -> ~8 kB
+        self.assertLess(len(bomb), 16 * 1024)
+        with mock.patch.object(ofm, "MAX_TILE_BYTES", 1024 * 1024):
+            problem = ofm.tile_problem(bomb)
+            self.assertIn("not a tile", problem)
+            self.assertIn("unpacks to more than 1,048,576 bytes", problem)
+            # Never more than the limit + 1 byte comes out of the stream.
+            with self.assertRaises(ValueError):
+                ofm._gunzip(bomb, 1024 * 1024)
+        with mock.patch.object(ofm.zlib, "decompress",
+                               side_effect=AssertionError("unbounded unpack")):
+            ofm.tile_problem(bomb)
+
+    def test_gunzip_is_zlib_decompress_below_the_limit(self):
+        import gzip
+        gz = gzip.compress(_HOUSE)
+        self.assertEqual(ofm._gunzip(gz, len(_HOUSE)), _HOUSE)
+        with self.assertRaises(ValueError):
+            ofm._gunzip(gz, len(_HOUSE) - 1)
+        with self.assertRaises(zlib.error):
+            ofm._gunzip(gz[:len(gz) // 2], 1 << 20)          # cut off
+        with self.assertRaises(zlib.error):
+            ofm._gunzip(gz[:-8] + b"\0" * 8, 1 << 20)         # bad CRC
+        # A real tile is far below the default bounds.
+        self.assertLess(len(_HOUSE) * 1000, ofm.MAX_TILE_BYTES)
+        self.assertLessEqual(ofm.MAX_TILE_BODY_BYTES, ofm.MAX_TILE_BYTES)
+
+    def test_a_body_that_never_ends_is_dropped_at_the_limit(self):
+        class Endless:
+            def __init__(self):
+                self.read_bytes = 0
+
+            def read(self, n):
+                self.read_bytes += n
+                return b"x" * n
+
+        resp = Endless()
+        with mock.patch.object(ofm, "MAX_TILE_BODY_BYTES", 1024 * 1024):
+            with self.assertRaises(ValueError) as ctx:
+                ofm._read_body(resp, ofm.time.monotonic(), 60.0)
+        self.assertIn("not a tile", str(ctx.exception))
+        self.assertLessEqual(resp.read_bytes, 1024 * 1024 + (1 << 16))
+
+        class Short:
+            def __init__(self):
+                self.parts = [b"ab", b"cd", b""]
+
+            def read(self, n):
+                return self.parts.pop(0)
+
+        self.assertEqual(ofm._read_body(Short(), ofm.time.monotonic(), 60.0), b"abcd")
 
 
 class TestStrictTemplate(unittest.TestCase):

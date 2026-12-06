@@ -163,6 +163,9 @@ def assets_signature(assets_dir: Optional[str] = None) -> tuple:
 # repeat the same warning: (name, paths) pairs.
 _DUPLICATES_LOGGED: set = set()
 
+# Files skipped by ``list_assets`` already reported: (path, reason) pairs.
+_SKIPPED_LOGGED: set = set()
+
 
 def resolve_assets(assets: Optional[list[dict]] = None) -> dict[str, dict]:
     """THE name → asset rule shared by the 360° and P2P tabs.
@@ -248,8 +251,18 @@ def list_assets() -> list[dict]:
             asset = load_asset(filepath)
             asset["_path"] = filepath
             assets.append(asset)
-        except (json.JSONDecodeError, OSError):
-            # Skip corrupt or unreadable files.
+        except (OSError, ValueError, TypeError, AttributeError, KeyError,
+                RecursionError) as exc:
+            # Unreadable, not JSON, not UTF-8 (both ValueError), or JSON that
+            # is not an asset: a list, a number, text where a number belongs,
+            # brackets nested a thousand deep. One such file in the folder
+            # (assets are passed around as files) must not take every asset
+            # list, picker and run with it; it is skipped and the log says so.
+            reason = f"{type(exc).__name__}: {exc}"[:200]
+            if (filepath, reason) not in _SKIPPED_LOGGED:
+                _SKIPPED_LOGGED.add((filepath, reason))
+                _log(f"assets: {filepath} is not a readable asset file and "
+                     f"is left out ({reason}).")
             continue
 
     return assets
@@ -270,10 +283,16 @@ def load_asset(path: str) -> dict:
 
     Raises:
         OSError: If the file cannot be read.
-        json.JSONDecodeError: If the file is not valid JSON.
+        ValueError: If the file is not valid JSON (``json.JSONDecodeError``),
+            not UTF-8, or not a JSON object.
+        TypeError: If a field holds the wrong kind of value (text where a
+            number belongs).
     """
     with open(path, "r", encoding="utf-8") as f:
         asset = json.load(f)
+    if not isinstance(asset, dict):
+        raise ValueError(
+            f"an asset file holds a JSON object, not a {type(asset).__name__}")
 
     # --- Backward compatibility with old schema ---
 

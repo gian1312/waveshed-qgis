@@ -13,6 +13,7 @@ import os
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 from waveshed.core import abt
 
@@ -127,6 +128,68 @@ class TestTileData(unittest.TestCase):
         with open(path, "wb") as handle:
             handle.write(head)
         self.assertIsNone(abt.read_tile(header))
+
+
+class TestForgedHeader(unittest.TestCase):
+    """Audit 2026-12-05 (P-9): ``size`` is 16 bits read from the file. A
+    header that says 65535 must not make the reader reserve 8 GB for a file
+    of a few bytes; a terrain folder can come from somebody else."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _forged(self, size=65535, stride=0, body=b"\x00" * 64):
+        path = os.path.join(self.tmp.name, "forged.abt")
+        with open(path, "wb") as handle:
+            handle.write(struct.pack("<4sHHddddhH", b"AETH", 1, size, 1.0, 0.0,
+                                     0.001, 0.001, 0, stride))
+            handle.write(body)
+        return path
+
+    def test_nothing_is_allocated_for_a_tile_shorter_than_its_header(self):
+        import numpy as np
+        for stride in (0, 65535, 256):
+            with self.subTest(stride=stride):
+                header = abt.read_header(self._forged(stride=stride))
+                self.assertIsNotNone(header)
+                self.assertEqual(header.size, 65535)
+                boom = AssertionError("allocated for a forged tile")
+                with mock.patch.object(np, "zeros", side_effect=boom), \
+                        mock.patch.object(np, "empty", side_effect=boom):
+                    self.assertIsNone(abt.read_tile(header))
+                    self.assertIsNone(abt.read_tile_rows(header, [0]))
+                    self.assertIsNone(abt.read_tile_rows(header, list(range(65535))))
+
+    def test_more_rows_than_the_tile_has_reads_as_no_tile(self):
+        path = os.path.join(self.tmp.name, "t.abt")
+        _write_tile(path, 2, 1.0, 0.0, 0.5, [[1, 2], [3, 4]])
+        header = abt.read_header(path)
+        self.assertIsNone(abt.read_tile_rows(header, [0, 1, 2]))
+
+    def test_a_whole_tile_still_reads_with_and_without_trailing_padding(self):
+        values = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        for stride in (None, 6):               # 256-byte aligned rows, and bare rows
+            with self.subTest(stride=stride):
+                path = os.path.join(self.tmp.name, f"ok{stride}.abt")
+                _write_tile(path, 3, 1.0, 0.0, 0.5, values, stride=stride)
+                header = abt.read_header(path)
+                self.assertEqual(abt.read_tile(header).tolist(), values)
+                self.assertEqual(abt.read_tile_rows(header, [0, 2]).tolist(),
+                                 [values[0], values[2]])
+                # The converter may leave the padding after the LAST row out.
+                if stride is None:
+                    with open(path, "rb") as handle:
+                        whole = handle.read()
+                    with open(path, "wb") as handle:
+                        handle.write(whole[:len(whole) - (header.stride - 6)])
+                    self.assertEqual(abt.read_tile(header).tolist(), values)
+                    self.assertEqual(abt.read_tile_rows(header, [2]).tolist(), [values[2]])
+                    # One byte less than that is a truncated tile.
+                    with open(path, "wb") as handle:
+                        handle.write(whole[:len(whole) - (header.stride - 6) - 1])
+                    self.assertIsNone(abt.read_tile(header))
+                    self.assertIsNone(abt.read_tile_rows(header, [2]))
 
 
 class TestMosaicGrid(unittest.TestCase):

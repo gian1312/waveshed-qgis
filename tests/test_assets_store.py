@@ -166,6 +166,66 @@ class TestOneAssetPerName(_StoreCase):
         p2p.spin_freq.setValue.assert_called_once_with(111.0)
 
 
+class TestBrokenFilesAreSkipped(_StoreCase):
+    """Audit 2026-12-05 (P-9): assets are passed around as files. A file that
+    is JSON but not an asset used to raise out of ``list_assets`` and with it
+    out of every asset list, picker and run."""
+
+    BROKEN = {
+        "a_list.json": b"[1, 2, 3]",
+        "a_number.json": b"5",
+        "a_string.json": b'"asset"',
+        "a_null.json": b"null",
+        "not_json.json": b"{ this is not json",
+        "empty.json": b"",
+        "not_utf8.json": b'{"name": "caf\xe9"}',
+        "nested.json": b"[" * 200_000,
+        "power_is_text.json": b'{"name": "P", "peak_power_watts": "lots"}',
+        "gain_is_null.json": b'{"name": "G", "antenna_gain_dbi": null}',
+    }
+
+    def setUp(self):
+        super().setUp()
+        am._SKIPPED_LOGGED.clear()
+        for filename, body in self.BROKEN.items():
+            with open(os.path.join(self.store, filename), "wb") as fh:
+                fh.write(body)
+        self.write("good.json", "Good")
+
+    def test_the_good_asset_is_listed_and_nothing_raises(self):
+        with mock.patch.object(am, "_log") as log:
+            names = [a.get("name") for a in am.list_assets()]
+        self.assertEqual(names, ["Good"])
+        said = " ".join(c.args[0] for c in log.call_args_list)
+        for filename in self.BROKEN:
+            self.assertIn(filename, said)
+        self.assertEqual(log.call_count, len(self.BROKEN))
+
+    def test_each_file_is_reported_once_not_on_every_refresh(self):
+        with mock.patch.object(am, "_log") as log:
+            am.list_assets()
+            am.list_assets()
+            am.resolve_assets()
+        self.assertEqual(log.call_count, len(self.BROKEN))
+
+    def test_load_asset_says_what_is_wrong(self):
+        with self.assertRaises(ValueError) as ctx:
+            am.load_asset(os.path.join(self.store, "a_list.json"))
+        self.assertIn("JSON object", str(ctx.exception))
+
+    def test_a_height_that_is_not_a_number_is_still_repaired_not_skipped(self):
+        """The loader's own repair (a bad default height becomes the minimum,
+        with a log line) is untouched: such an asset stays in the list."""
+        for filename, body in (("h_text.json", b'{"name": "H", "default_height_m": "tall"}'),
+                               ("h_list.json", b'{"name": "L", "default_height_m": [1]}')):
+            with open(os.path.join(self.store, filename), "wb") as fh:
+                fh.write(body)
+        with mock.patch.object(am, "_log"):
+            by_name = {a.get("name"): a for a in am.list_assets()}
+        for name in ("H", "L"):
+            self.assertEqual(by_name[name]["default_height_m"], am.MIN_ANTENNA_AGL_M)
+
+
 class TestSignature(_StoreCase):
 
     def test_changes_with_the_store_and_only_then(self):

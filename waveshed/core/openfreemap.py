@@ -375,6 +375,26 @@ def _check_layer_field(buf: bytes, field: int, wire: int, value: Any) -> None:
         raise _BadTile("building layer extent/version is not a varint")
 
 
+#: Upper bounds of one tile, as downloaded and unpacked. A z14 building tile
+#: of a dense city is a few hundred kB either way; the bounds only stop an
+#: answer that is no tile at all (a body that never ends, a gzip stream that
+#: unpacks to gigabytes) from being held in memory, once per fetch worker.
+MAX_TILE_BODY_BYTES = 32 * 1024 * 1024
+MAX_TILE_BYTES = 64 * 1024 * 1024
+
+
+def _gunzip(data: bytes, limit: int) -> bytes:
+    """*data* un-gzipped like ``zlib.decompress`` (whole stream, CRC checked),
+    but never more than *limit* bytes of it: ``ValueError`` past that."""
+    stream = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    raw = stream.decompress(data, limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"unpacks to more than {limit:,} bytes")
+    if not stream.eof:
+        raise zlib.error("incomplete or truncated stream")
+    return raw
+
+
 def tile_problem(data: bytes) -> Optional[str]:
     """Why *data* is not a vector tile the converter can decode, else None.
 
@@ -388,9 +408,11 @@ def tile_problem(data: bytes) -> Optional[str]:
     raw = data
     if data[:2] == b"\x1f\x8b":
         try:
-            raw = zlib.decompress(data, 16 + zlib.MAX_WBITS)
+            raw = _gunzip(data, MAX_TILE_BYTES)
         except zlib.error as exc:
             return f"corrupt gzip ({exc})"
+        except ValueError as exc:
+            return f"not a tile ({exc})"
     try:
         for field, wire, value in _fields(raw, 0, len(raw)):
             if field == 3:
@@ -483,12 +505,17 @@ def _read_body(resp: Any, t0: float, deadline: float) -> bytes:
     worker past it; a body cut off before its length raises
     :class:`http.client.IncompleteRead`."""
     chunks: List[bytes] = []
+    total = 0
     while True:
         if time.monotonic() - t0 > deadline:
             raise TimeoutError(f"no complete answer within {deadline:.0f} s")
         chunk = resp.read(1 << 16)
         if not chunk:
             return b"".join(chunks)
+        total += len(chunk)
+        if total > MAX_TILE_BODY_BYTES:
+            raise ValueError(
+                f"answer larger than {MAX_TILE_BODY_BYTES:,} bytes: not a tile")
         chunks.append(chunk)
 
 
