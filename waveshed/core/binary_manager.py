@@ -113,11 +113,41 @@ def _dir_has_all_binaries(directory: str) -> bool:
     return all(_dir_has_binary(directory, b) for b in REQUIRED_BINARIES)
 
 
+def _which(filename: str) -> Optional[str]:
+    """Absolute path of the program *filename* on ``PATH``, or None.
+
+    ``shutil.which`` minus the hits somebody else can plant. On Windows it
+    searches the CURRENT directory before ``PATH``, and QGIS's current
+    directory is wherever a project was opened from: a network share, an
+    unzipped download. An empty, relative or ``.`` entry of ``PATH`` resolves
+    against that same directory on every OS (on Windows so does one without a
+    drive, against the current drive). An ``aether_core`` found that way is
+    not an installed engine but whatever came with the project, and the plugin
+    would run it (``--version``) as soon as it loads (security audit
+    2026-12-05, A7). So only the fully qualified entries of ``PATH`` are
+    searched: the directories the user or the system put there by name.
+
+    *filename* is the complete file name (``_binary_name`` adds ``.exe``), so
+    ``PATHEXT`` plays no part.
+    """
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if not entry or not os.path.isabs(entry):
+            continue
+        if os.name == "nt" and not os.path.splitdrive(entry)[0]:
+            continue                      # "\\tools": on whatever drive is current
+        candidate = os.path.join(entry, filename)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return os.path.abspath(candidate)
+    return None
+
+
 def _search_path_for(name: str) -> Optional[str]:
-    """Search the system PATH for *name* and return its directory, or None."""
-    exe = shutil.which(_binary_name(name))
+    """Search the system PATH for *name* and return its directory, or None
+    (:func:`_which`: never the current directory)."""
+    exe = _which(_binary_name(name))
     if exe is not None:
-        return os.path.dirname(os.path.abspath(exe))
+        return os.path.dirname(exe)
     return None
 
 
@@ -139,7 +169,8 @@ def discover_binary_dir() -> Optional[str]:
 
     1. User-configured path in QgsSettings (``waveshed/binary_dir``).
     2. ``AETHER_BIN_DIR`` environment variable.
-    3. System ``PATH`` (looks for ``aether_core``).
+    3. System ``PATH`` (looks for ``aether_core``; fully qualified entries
+       only, never the implicit current directory, see :func:`_which`).
     4. Default install location ``~/.aether/bin/``.
     5. Plugin install directory ``<plugin_dir>/bin/``.
 
@@ -288,10 +319,10 @@ def find_binary(name: str) -> str:
         if os.path.isfile(full_path):
             return full_path
 
-    # Fallback: try individual PATH lookup
-    exe = shutil.which(_binary_name(name))
+    # Fallback: try individual PATH lookup (never the current directory)
+    exe = _which(_binary_name(name))
     if exe is not None:
-        return os.path.abspath(exe)
+        return exe
 
     raise RuntimeError(with_details(
         "The Aether engine is not installed, or Waveshed cannot find it.\n\n"
@@ -1165,7 +1196,10 @@ def prepare_engine_dir(binary_dir: Optional[str]) -> None:
     if not binary_dir or platform.system() != "Darwin":
         return
     try:
-        if not os.path.isdir(binary_dir):
+        # Only a folder that holds the engine: ``xattr -cr`` is recursive, and
+        # Browse hands over whatever folder was picked (a slip to ~/Downloads
+        # would strip the quarantine mark off every download in it; A8).
+        if not os.path.isdir(binary_dir) or not _dir_has_all_binaries(binary_dir):
             return
         _make_executable(binary_dir)
         _clear_quarantine(binary_dir, [])
@@ -1380,6 +1414,11 @@ def write_revocation_file(manifest: dict, target_dir: str) -> Optional[str]:
     return path
 
 
+#: macOS ``xattr`` by its absolute path: a bare name is looked up on ``PATH``,
+#: and what runs here un-quarantines executables.
+_XATTR = "/usr/bin/xattr"
+
+
 def _clear_quarantine(target_dir: str, files: list) -> None:
     """Clear OS download-quarantine marks so freshly downloaded binaries run.
 
@@ -1406,7 +1445,7 @@ def _clear_quarantine(target_dir: str, files: list) -> None:
     if system == "Darwin":
         try:
             result = subprocess.run(  # nosec B603 B607 — macOS system xattr, fixed args
-                ["xattr", "-cr", str(target_dir)],
+                [_XATTR, "-cr", str(target_dir)],
                 capture_output=True, text=True, timeout=10, check=False,
             )
         except Exception as exc:  # noqa: BLE001 - must never fail the install

@@ -392,16 +392,36 @@ class TestStagedInstall(unittest.TestCase):
 class TestMacosPreparation(unittest.TestCase):
     def test_darwin_sets_exec_bit_and_clears_quarantine(self):
         with tempfile.TemporaryDirectory() as d:
+            for name in bm.REQUIRED_BINARIES:
+                with open(os.path.join(d, name), "w") as fh:
+                    fh.write("x")
+                os.chmod(os.path.join(d, name), 0o644)
             path = os.path.join(d, "aether_core")
-            with open(path, "w") as fh:
-                fh.write("x")
-            os.chmod(path, 0o644)
             with mock.patch.object(bm.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(bm, "_EXE_SUFFIX", ""), \
                     mock.patch.object(bm.subprocess, "run") as run:
                 bm.prepare_engine_dir(d)
             run.assert_called_once()
-            self.assertEqual(run.call_args.args[0], ["xattr", "-cr", d])
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/xattr", "-cr", d])
             self.assertTrue(os.stat(path).st_mode & stat.S_IXUSR)
+
+    def test_darwin_leaves_a_folder_that_is_not_an_engine_alone(self):
+        """Audit A8: Browse hands over whatever folder was picked, and
+        ``xattr -cr`` is recursive. A folder without the whole engine (a slip
+        to Downloads, a half-unpacked archive) is not touched at all."""
+        with tempfile.TemporaryDirectory() as d:
+            other = os.path.join(d, "installer.dmg")
+            partial = os.path.join(d, "aether_core")
+            for path in (other, partial):
+                with open(path, "w") as fh:
+                    fh.write("x")
+                os.chmod(path, 0o644)
+            with mock.patch.object(bm.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(bm, "_EXE_SUFFIX", ""), \
+                    mock.patch.object(bm.subprocess, "run") as run:
+                bm.prepare_engine_dir(d)
+            run.assert_not_called()
+            self.assertFalse(os.stat(partial).st_mode & stat.S_IXUSR)
 
     def test_other_platforms_and_missing_dirs_do_nothing(self):
         with mock.patch.object(bm.subprocess, "run") as run:

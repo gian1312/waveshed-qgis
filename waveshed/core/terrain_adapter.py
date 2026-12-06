@@ -2478,6 +2478,19 @@ def run_converter_streaming(exe: str, args: List[str], on_line: Any,
     return proc.returncode
 
 
+def _taskkill_exe() -> str:
+    """``taskkill.exe`` in the Windows system directory.
+
+    Never the bare name: Windows looks for a program named without a path in
+    the directory QGIS was started from and in the CURRENT directory before
+    System32, and QGIS's current directory is wherever a project was opened
+    from. A ``taskkill.exe`` lying next to a shared project would run on Stop
+    (security audit 2026-12-05).
+    """
+    root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return os.path.join(root, "System32", "taskkill.exe")
+
+
 def kill_engine_process(proc: Any) -> None:
     """Stop one engine process at once and return at once — Stop calls this
     on the GUI thread (the Site Analysis and P2P workers' ``_kill_proc``).
@@ -2501,8 +2514,8 @@ def kill_engine_process(proc: Any) -> None:
     except OSError:
         pass
     try:
-        taskkill = subprocess.Popen(  # nosec B603 B607 — Windows taskkill, fixed args + our child's PID
-            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+        taskkill = subprocess.Popen(  # nosec B603 — Windows taskkill by absolute path, fixed args + our child's PID
+            [_taskkill_exe(), "/F", "/T", "/PID", str(proc.pid)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, creationflags=_no_window_flags())
     except OSError:

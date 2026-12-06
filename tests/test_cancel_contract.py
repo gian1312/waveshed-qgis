@@ -1137,7 +1137,24 @@ class StopKillNeverBlocks(unittest.TestCase):
                     returned = time.monotonic() - t0
                 self.assertEqual(engine.done, ["kill"], "killed by its handle")
                 tk = _FakeTaskkill.started[-1]
-                self.assertEqual(tk.argv, ["taskkill", "/F", "/T", "/PID", "4242"])
+                # By absolute path (audit 2026-12-05): a bare "taskkill" is
+                # looked up in QGIS's current directory before System32.
+                self.assertEqual(tk.argv[1:], ["/F", "/T", "/PID", "4242"])
+                self.assertEqual(tk.argv[0], ta._taskkill_exe())
+                self.assertNotEqual(tk.argv[0], "taskkill")
+                with mock.patch.dict(os.environ, {"SystemRoot": "D:\\Win"}):
+                    self.assertEqual(
+                        ta._taskkill_exe(),
+                        os.path.join("D:\\Win", "System32", "taskkill.exe"))
+                with mock.patch.dict(os.environ, {"WINDIR": "E:\\W"}):
+                    os.environ.pop("SystemRoot", None)
+                    self.assertEqual(
+                        ta._taskkill_exe(),
+                        os.path.join("E:\\W", "System32", "taskkill.exe"))
+                with mock.patch.dict(os.environ):
+                    os.environ.pop("SystemRoot", None)
+                    os.environ.pop("WINDIR", None)
+                    self.assertTrue(ta._taskkill_exe().startswith("C:\\Windows"))
                 for stream in ("stdin", "stdout", "stderr"):
                     self.assertIs(tk.kwargs[stream], subprocess.DEVNULL, stream)
                 self.assertEqual(tk.kwargs["creationflags"], 0x08000000,

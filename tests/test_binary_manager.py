@@ -173,7 +173,8 @@ class TestClearQuarantine(unittest.TestCase):
 
         run.assert_called_once()
         argv, kwargs = run.call_args
-        self.assertEqual(argv[0], ["xattr", "-cr", "/install/dir"])
+        # By absolute path: a bare "xattr" would be looked up on PATH.
+        self.assertEqual(argv[0], ["/usr/bin/xattr", "-cr", "/install/dir"])
         self.assertEqual(kwargs.get("timeout"), 10)
 
     def test_macos_missing_xattr_does_not_raise(self):
@@ -444,7 +445,7 @@ class TestMissingBinaryWarning(unittest.TestCase):
 
     def test_find_binary_error_is_an_install_message(self):
         with mock.patch.object(bm, "discover_binary_dir", return_value=None), \
-                mock.patch.object(bm.shutil, "which", return_value=None):
+                mock.patch.object(bm, "_which", return_value=None):
             with self.assertRaises(RuntimeError) as ctx:
                 bm.find_binary("aether_export")
         msg = str(ctx.exception)
@@ -567,6 +568,138 @@ class TestWriteRevocationFile(unittest.TestCase):
             self.assertIsNone(bm.write_revocation_file(self._manifest(rev), self.dir), rev)
         with open(self.path, "rb") as fh:
             self.assertEqual(fh.read(), b"old")
+
+
+class TestPathSearchNeverUsesTheCurrentDirectory(unittest.TestCase):
+    """Security audit 2026-12-05 (A7): on Windows ``shutil.which`` looks in the
+    CURRENT directory first, and QGIS's current directory is wherever a project
+    was opened from. An engine lying there must never be discovered, let alone
+    run; neither may one reached through an empty, relative or "." PATH entry.
+    """
+
+    def setUp(self):
+        bm._announced_dirs.clear()
+        self.addCleanup(bm._announced_dirs.clear)
+        self._old_cwd = os.getcwd()
+        self.addCleanup(os.chdir, self._old_cwd)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.realpath(tmp.name)
+        self.project = os.path.join(root, "shared project")   # the hostile folder
+        self.installed = os.path.join(root, "opt", "aether")  # a real PATH entry
+        self.home = os.path.join(root, "home")                # nothing installed
+        for d in (self.project, self.installed, self.home,
+                  os.path.join(self.project, "sub")):
+            os.makedirs(d)
+        os.chdir(self.project)
+
+    @staticmethod
+    def _engine(directory, names=None):
+        for name in names or bm.REQUIRED_BINARIES:
+            path = os.path.join(directory, bm._binary_name(name))
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(path, 0o755)
+
+    def _discover(self, path_value):
+        """``discover_binary_dir`` with nothing configured and no default or
+        bundled engine: only PATH can answer. ``shutil.which`` must not be
+        asked at all (it is the function that looks in the current directory)."""
+        with mock.patch.dict(os.environ, {"PATH": path_value}), \
+                mock.patch.object(bm, "QgsSettings") as settings, \
+                mock.patch.object(bm, "DEFAULT_INSTALL_DIR", os.path.join(self.home, ".aether", "bin")), \
+                mock.patch.object(bm, "_plugin_bin_dir", return_value=os.path.join(self.home, "plugin-bin")), \
+                mock.patch.object(bm.shutil, "which",
+                                  side_effect=AssertionError("shutil.which searches the current directory on Windows")):
+            settings.return_value.value.return_value = None
+            os.environ.pop("AETHER_BIN_DIR", None)
+            return bm.discover_binary_dir()
+
+    def test_an_engine_in_the_current_directory_is_not_found(self):
+        self._engine(self.project)
+        self._engine(os.path.join(self.project, "sub"))
+        sep = os.pathsep
+        for path_value in (
+            "",                                   # nothing on PATH at all
+            ".",                                  # the current directory, by name
+            sep.join(["", "/usr/bin"]),           # an empty entry means "here"
+            sep.join(["/usr/bin", ""]),
+            sep.join(["/usr/bin", "."]),
+            "." + os.sep,
+            '"."',                                # quoted, as Windows PATHs sometimes are
+            " . ",
+            "sub",                                # relative: below the current directory
+            "." + os.sep + "sub",
+            "sub" + os.sep + "..",
+            os.path.basename(self.project) + os.sep + ".." + os.sep + os.path.basename(self.project),
+        ):
+            with self.subTest(PATH=path_value):
+                self.assertIsNone(self._discover(path_value))
+                with mock.patch.dict(os.environ, {"PATH": path_value}):
+                    self.assertIsNone(bm._which(bm._binary_name("aether_core")))
+                    with mock.patch.object(bm, "discover_binary_dir", return_value=None):
+                        with self.assertRaises(RuntimeError):
+                            bm.find_binary("aether_core")
+
+    def test_shutil_which_would_have_found_it(self):
+        """The reason for the rule, shown on this OS: with "." on PATH the
+        standard lookup returns the planted file (on Windows it does so with
+        any PATH)."""
+        self._engine(self.project)
+        with mock.patch.dict(os.environ, {"PATH": "."}):
+            self.assertIsNotNone(bm.shutil.which(bm._binary_name("aether_core")))
+            self.assertIsNone(bm._which(bm._binary_name("aether_core")))
+
+    def test_an_installed_engine_on_path_is_still_found(self):
+        self._engine(self.installed)
+        self.assertEqual(self._discover(self.installed), self.installed)
+        with mock.patch.dict(os.environ, {"PATH": self.installed}):
+            found = bm._which(bm._binary_name("aether_export"))
+        self.assertEqual(found, os.path.join(self.installed, bm._binary_name("aether_export")))
+        self.assertTrue(os.path.isabs(found))
+        # Quoted, with a trailing separator, after other entries: still that folder.
+        for path_value in ('"%s"' % self.installed, self.installed + os.sep,
+                           os.pathsep.join(["/nonexistent/bin", self.installed])):
+            with self.subTest(PATH=path_value):
+                self.assertEqual(self._discover(path_value), self.installed)
+
+    def test_a_planted_engine_does_not_hide_the_installed_one(self):
+        self._engine(self.project)
+        self._engine(self.installed)
+        path_value = os.pathsep.join([".", "", "sub" + os.sep + "..", self.installed])
+        self.assertEqual(self._discover(path_value), self.installed)
+        with mock.patch.dict(os.environ, {"PATH": path_value}), \
+                mock.patch.object(bm, "discover_binary_dir", return_value=None):
+            self.assertEqual(
+                bm.find_binary("aether_core"),
+                os.path.join(self.installed, bm._binary_name("aether_core")))
+
+    def test_a_folder_named_on_path_counts_even_when_it_is_the_current_one(self):
+        """PATH entries written out in full are the user's (or the system's)
+        choice: a developer who starts QGIS from the build folder that is on
+        PATH still gets that engine. Only the implicit lookup is gone."""
+        self._engine(self.installed)
+        os.chdir(self.installed)
+        self.assertEqual(self._discover(self.installed), self.installed)
+
+    def test_windows_entry_without_a_drive_is_skipped(self):
+        """``\\tools`` on Windows means "on the current drive", which is the
+        share a project was opened from."""
+        self._engine(self.installed)
+        with mock.patch.object(bm.os, "name", "nt"), \
+                mock.patch.dict(os.environ, {"PATH": self.installed}):
+            # A POSIX path has no drive: under the Windows rule it is not fully qualified.
+            self.assertIsNone(bm._which(bm._binary_name("aether_core")))
+        with mock.patch.dict(os.environ, {"PATH": self.installed}):
+            self.assertIsNotNone(bm._which(bm._binary_name("aether_core")))
+
+    @unittest.skipIf(os.name == "nt", "the executable bit is a POSIX notion")
+    def test_a_file_that_is_not_executable_is_skipped(self):
+        self._engine(self.installed)
+        os.chmod(os.path.join(self.installed, bm._binary_name("aether_core")), 0o644)
+        with mock.patch.dict(os.environ, {"PATH": self.installed}):
+            self.assertIsNone(bm._which(bm._binary_name("aether_core")))
+
 
 if __name__ == "__main__":
     unittest.main()
