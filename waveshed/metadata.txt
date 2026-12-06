@@ -27,6 +27,17 @@ changelog=0.4.5
       as plain text, and remote tile and EULA addresses must be https, so
       such text can no longer make Windows send your login hash (NTLM) to
       another computer.
+    - Security: a file that is not what its name says - a virtual raster,
+      a virtual vector source or a web service description saved as .tif,
+      .gpkg and the like - is no longer opened from terrain folders,
+      building files or site imports, and a raster whose overview or mask
+      file points to another place is refused. Such files could make QGIS
+      contact another computer.
+    - Security: the engine programs now run in a private working folder
+      instead of the folder QGIS was started in, and temporary files go to
+      a per-user folder.
+    - Engine download: installing a release older than the installed one,
+      or older than one offered before, asks first.
     - 360°: a Use / Name column - only checked sites are computed (click
       the header to check all or none), unchecked sites show as grey rings.
       Save sites... writes them to a GeoPackage or CSV; Load sites... reads

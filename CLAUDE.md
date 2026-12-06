@@ -1569,6 +1569,40 @@ key lives in the AETHER vendor keys / CI secrets, never here.
   `core/untrusted.is_https_url`. Pinned by `tests/test_untrusted.py` and the
   real-Qt `tests/test_untrusted_text_real.py` (inotify; runs where PyQGIS
   is installed, skipped elsewhere).
+- **Files GDAL opens (audit P-2, 2026-12-06).** GDAL picks a driver from a
+  file's content: a VRT, an OGR virtual source or a WMS / WFS description
+  saved as `dem.tif` / `buildings.gpkg` makes it open whatever that names (a
+  UNC path = NTLM on Windows, a URL) — measured: already during the folder
+  scan. A genuine raster does the same through its companions once overviews
+  are consulted (every `gdal.Warp` / `gdal.Translate`): a `.ovr` / `.msk`
+  that is such a description, or an `OVERVIEW_FILE` entry (in the `.aux.xml`
+  or the file's own metadata tag) naming another place. Every GDAL / OGR
+  open of a path the user supplied goes through `core/gdal_guard.py` first:
+  `disguise(path, vector=)` (identify only, cheap: the scan and the vector
+  opens) or `require(path)` (also the companions: every path handed to Warp
+  / Translate). A description under its own extension (`mosaic.vrt`) is the
+  user's choice and passes. `tests/test_gdal_guard.py` measures it against a
+  local web server (zero requests through every entry point) and scans the
+  code: a new `gdal.Open` / `ogr.Open` / Warp / Translate / `QgsVectorLayer(…,
+  "ogr")` without the guard fails it, unless listed there as an own output.
+  Not covered: links inside a netCDF / HDF5 container.
+- **Engine launches (audit P-6 / C-11 / P-7 / E1, 2026-12-06).** Every
+  aether_core / aether_converter / aether_export child gets
+  `cwd=private_dirs.engine_cwd()` (a private, empty folder per session —
+  never QGIS's current directory, which on Windows is the folder a project
+  was opened from and is searched for DLLs and bare program names) and
+  `env=private_dirs.engine_env(...)` (adds a `TMPDIR` of the user's own where
+  the temp directory is shared: the engine keeps its pipeline cache and GPU
+  probe record there by fixed name; nothing changes on Windows / macOS).
+  Because of the private cwd every path handed to an engine must be
+  absolute: `private_dirs.abs_path` at the entry point, with
+  `job_builder.engine_safe_job` (`JOB_PATH_FIELDS`) and
+  `terrain_adapter.run_converter_streaming` (`--job-file` / `--config`, the
+  exe) as backstops. Temp files never go directly into the temp directory
+  under a fixed name: folders via `private_dirs.user_temp_dir(name)` (POSIX:
+  ours, no symlink, not writable by others, else a fresh `mkdtemp`), single
+  files via `private_dirs.scratch_dir()` (`<tmp>/waveshed`).
+  `tests/test_engine_cwd.py` scans for a launch without either argument.
 - No external pip dependencies beyond what QGIS provides (PyQt5, osgeo/GDAL, numpy).
   There are no exceptions — `core/api_key.py` validates keys structurally
   (Base58 charset + payload length) with the standard library alone; the
@@ -1608,6 +1642,16 @@ after EULA consent (asked every time). Rules, all in `core/binary_manager.py`:
   `package.py --release` refuses to build then. Rotation = ship the new key
   next to the old one first.
 - **Host pin.** Asset URLs must start with `https://releases.waveshed.io/`.
+- **Older release (audit A2 / P-8, 2026-12-06).** A signed manifest stays
+  valid for ever, so whoever can replace the published one can put an old
+  release back. `engine_rollback_from(offered, binary_dir)` compares the
+  offer with the installed engine and with the highest version a verified
+  manifest has offered this profile (`waveshed/engine_version_seen`, raised
+  by `remember_offered_engine_version` from every verified manifest); the
+  Settings dialog then asks (default No) before installing it. A question,
+  not a refusal: the vendor may withdraw a release. The real fix is an
+  expiry / sequence number inside the signed manifest (engine release
+  tooling, not done).
 - **Staged, all-or-nothing install.** The archive is SHA-256-checked
   (fail-closed), extracted into `<target>/.waveshed-staging-*`, must contain
   all three binaries, gets `chmod +x` + quarantine clearing + `revocation.bin`,
