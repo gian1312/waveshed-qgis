@@ -23,7 +23,12 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to a commit, not to a tag: a tag can be moved to other
+      # code, and this job holds the R2 keys. The comment names the release; to
+      # update, take the commit of the new release tag (git ls-remote).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # The distro Python with the distro GDAL/numpy: the torture-runner tests use
       # real GDAL, so nothing is skipped for want of osgeo (QGIS ships GDAL; pip
@@ -63,13 +68,17 @@ jobs:
       - name: Build ZIP
         run: /usr/bin/python3 package.py --release dist
 
+      # The version reaches the script through the environment, never pasted into
+      # its text: it is read from metadata.txt, which a commit can set to anything.
       - name: Repository listings
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           /usr/bin/python3 tools/make_plugin_repo.py \
-            "dist/waveshed.${{ steps.version.outputs.version }}.zip" --out-dir dist/repo
+            "dist/waveshed.${VERSION}.zip" --out-dir dist/repo
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: waveshed-plugin-${{ steps.version.outputs.version }}
           path: |
