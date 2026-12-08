@@ -102,6 +102,10 @@ class EngineNotices:
             # is measured against (binary_manager.engine_rollback_from).
             binary_manager.remember_offered_engine_version(
                 getattr(info, "available", None))
+            # Its number too: a later manifest with a lower one is refused
+            # (binary_manager.check_manifest_sequence).
+            binary_manager.remember_manifest_sequence(
+                getattr(info, "manifest", None))
         if not binary_manager.should_notify_update(info):
             return
         binary_manager.mark_update_notified(info.available)

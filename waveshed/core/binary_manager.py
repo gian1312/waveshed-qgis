@@ -755,6 +755,11 @@ def validate_manifest(data: object) -> dict:
     assets = data.get("assets")
     if not isinstance(assets, list) or not assets:
         raise RuntimeError("Release manifest contains no assets.")
+    if "sequence" in data and _manifest_sequence(data["sequence"]) is None:
+        raise RuntimeError(
+            f"Malformed release manifest (sequence {data['sequence']!r} is not "
+            f"a whole number from 1 to {MAX_MANIFEST_SEQUENCE})."
+        )
     return data
 
 
@@ -921,8 +926,9 @@ def fetch_manifest(url: str = MANIFEST_URL, fetch: Optional[HttpGet] = None) -> 
     Raises
     ------
     RuntimeError
-        On network error, a malformed manifest, or a failed signature check
-        (see :func:`verify_manifest_signature`).
+        On network error, a malformed manifest, a failed signature check
+        (see :func:`verify_manifest_signature`), or a manifest older than one
+        this profile accepted before (see :func:`check_manifest_sequence`).
     """
     fetch = fetch or _http_get
     QgsMessageLog.logMessage(
@@ -935,6 +941,8 @@ def fetch_manifest(url: str = MANIFEST_URL, fetch: Optional[HttpGet] = None) -> 
         )
     data = parse_manifest_bytes(raw)
     verify_manifest_signature(raw, data, fetch=fetch)
+    # Only now: an unsigned or wrongly signed manifest must not reach this.
+    check_manifest_sequence(data)
     return data
 
 
@@ -1905,6 +1913,14 @@ UPDATE_NOTIFIED_KEY = "waveshed/engine_update_notified_version"
 #: this QGIS profile, see :func:`engine_rollback_from`.
 ENGINE_VERSION_SEEN_KEY = "waveshed/engine_version_seen"
 
+#: QgsSettings: the highest "sequence" of a verified manifest this QGIS
+#: profile has accepted, see :func:`check_manifest_sequence`.
+MANIFEST_SEQUENCE_SEEN_KEY = "waveshed/manifest_sequence_seen"
+
+#: The largest "sequence" accepted: the largest integer a JSON reader that
+#: uses doubles (JavaScript) still reads exactly.
+MAX_MANIFEST_SEQUENCE = 2 ** 53 - 1
+
 _PLAIN_VERSION_RE = re.compile(r"\d+(\.\d+)+")
 
 
@@ -1927,6 +1943,74 @@ def remember_offered_engine_version(version: object) -> None:
     seen = _plain_version(settings.value(ENGINE_VERSION_SEEN_KEY, ""))
     if seen is None or compare_versions(offered, seen) > 0:
         settings.setValue(ENGINE_VERSION_SEEN_KEY, offered)
+
+
+def _manifest_sequence(value: object) -> Optional[int]:
+    """*value* as a manifest sequence, or None when it is not one: an int
+    (not a bool) from 1 to :data:`MAX_MANIFEST_SEQUENCE`."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 1 <= value <= MAX_MANIFEST_SEQUENCE else None
+
+
+def _seen_manifest_sequence() -> Optional[int]:
+    """The remembered manifest sequence, or None when nothing usable is
+    remembered. QgsSettings may hand the number back as text; anything that
+    is not a positive whole number counts as nothing remembered."""
+    value = QgsSettings().value(MANIFEST_SEQUENCE_SEEN_KEY, None)
+    if isinstance(value, str):
+        text = value.strip()
+        value = int(text) if text.isascii() and text.isdigit() else None
+    return _manifest_sequence(value)
+
+
+def check_manifest_sequence(manifest: dict) -> None:
+    """Refuse a manifest older than one this QGIS profile already accepted.
+
+    A signed manifest stays valid for ever, so whoever controls the server
+    can serve an old one, and with it an old engine. Manifests published
+    after engine 0.5.2 carry "sequence" (UTC seconds when it was signed). A
+    lower number than the one remembered, or none at all once a number is
+    remembered, is refused. Nothing remembered (a fresh profile, or every
+    manifest so far without the field) accepts the manifest as before.
+
+    Call only AFTER :func:`verify_manifest_signature` succeeded. It only
+    reads the setting, so it is safe on a worker thread.
+    """
+    seen = _seen_manifest_sequence()
+    if seen is None:
+        return
+    offered = _manifest_sequence(manifest.get("sequence"))
+    tail = (
+        " The download server may be serving an outdated copy. Nothing was "
+        "downloaded and the installed engine is unchanged. Try again later; "
+        "if it keeps happening, write to info@waveshed.io."
+    )
+    if offered is None:
+        raise RuntimeError(
+            "Refusing the release manifest: it has no number, while the one "
+            f"this QGIS profile has already seen had number {seen}." + tail
+        )
+    if offered < seen:
+        raise RuntimeError(
+            "Refusing the release manifest: it is older than the one this "
+            "QGIS profile has already seen (number "
+            f"{offered} after {seen})." + tail
+        )
+
+
+def remember_manifest_sequence(manifest: object) -> None:
+    """Remember the "sequence" of a manifest that passed the signature and
+    sequence checks, when it is higher than the one remembered. Never
+    lowers it. GUI thread (it writes settings)."""
+    if not isinstance(manifest, dict):
+        return
+    offered = _manifest_sequence(manifest.get("sequence"))
+    if offered is None:
+        return
+    seen = _seen_manifest_sequence()
+    if seen is None or offered > seen:
+        QgsSettings().setValue(MANIFEST_SEQUENCE_SEEN_KEY, str(offered))
 
 
 def engine_rollback_from(offered: object,

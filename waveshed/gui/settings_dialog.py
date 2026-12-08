@@ -678,6 +678,7 @@ class SettingsDialog(QDialog):
         self._btn_check_update.setEnabled(True)
         self._available_version = str(manifest.get("version", "")) or None
         binary_manager.remember_offered_engine_version(self._available_version)
+        binary_manager.remember_manifest_sequence(manifest)
         self._refresh_engine_version()
 
     def _on_update_err(self, error: str) -> None:
@@ -748,6 +749,7 @@ class SettingsDialog(QDialog):
             self._refresh_binary_status()
             return
         binary_manager.remember_offered_engine_version(self._available_version)
+        binary_manager.remember_manifest_sequence(manifest)
 
         # Advisory: the engine release may want a newer plugin. Allow proceeding.
         if binary_manager.is_plugin_outdated(manifest.get("min_plugin_version")):

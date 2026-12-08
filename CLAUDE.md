@@ -1649,9 +1649,23 @@ after EULA consent (asked every time). Rules, all in `core/binary_manager.py`:
   manifest has offered this profile (`waveshed/engine_version_seen`, raised
   by `remember_offered_engine_version` from every verified manifest); the
   Settings dialog then asks (default No) before installing it. A question,
-  not a refusal: the vendor may withdraw a release. The real fix is an
-  expiry / sequence number inside the signed manifest (engine release
-  tooling, not done).
+  not a refusal: the vendor may withdraw a release.
+- **Older manifest (2026-12-08).** Manifests after engine 0.5.2 carry a
+  signed top-level integer `sequence` (UTC seconds at signing;
+  `validate_manifest`: int, not bool, 1 … 2^53 − 1, absent is valid).
+  `fetch_manifest` checks it AFTER the signature (`check_manifest_sequence`;
+  an unsigned manifest must not influence anything) against the highest
+  number this profile accepted, QGIS setting `waveshed/manifest_sequence_seen`
+  (`MANIFEST_SEQUENCE_SEEN_KEY`): lower, or missing once a number is
+  remembered → refused, with the same error path as a bad signature.
+  Nothing remembered (fresh profile, or a garbage value) → accepted: first use
+  is trusted, a manifest is never refused on a fresh profile.
+  `remember_manifest_sequence` writes it on the GUI thread next to
+  `remember_offered_engine_version` (startup check, Check for updates,
+  Download Binaries) and never lowers it; `fetch_manifest` only reads it
+  (worker thread). Deleting the setting (Settings → Options → Advanced)
+  resets the memory — the vendor needs that after testing against a test
+  manifest with a higher number.
 - **Staged, all-or-nothing install.** The archive is SHA-256-checked
   (fail-closed), extracted into `<target>/.waveshed-staging-*`, must contain
   all three binaries, gets `chmod +x` + quarantine clearing + `revocation.bin`,
