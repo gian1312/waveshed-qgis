@@ -11,6 +11,14 @@ name: Release Waveshed plugin
 # waveshed.io relays the two listings at /qgis/latest.json and /qgis/plugins.xml;
 # users add https://waveshed.io/qgis/plugins.xml to QGIS once. Upload order is
 # zip -> latest.json -> plugins.xml, so no listing ever names a missing ZIP.
+#
+# Two jobs, so that the R2 keys never share a runner with third-party code:
+#   build    installs from apt and PyPI, runs the tests, builds the ZIP. It has
+#            no secrets: a package that runs code at install or test time
+#            finds nothing to steal.
+#   publish  holds the keys. It installs nothing and does not check out the
+#            repository; it takes the ZIP and listings from the build artifact
+#            and checks them against the SHA-256 sums recorded by build.
 on:
   push:
     tags: ["v*"]
@@ -20,12 +28,14 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       # Actions are pinned to a commit, not to a tag: a tag can be moved to other
-      # code, and this job holds the R2 keys. The comment names the release; to
-      # update, take the commit of the new release tag (git ls-remote).
+      # code, and the publish job holds the R2 keys. The comment names the release;
+      # to update, take the commit of the new release tag (git ls-remote).
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -37,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y -q python3-gdal python3-numpy python3-pytest
+          sudo apt-get install -y -q python3-gdal python3-numpy python3-pytest python3-yaml
           # The registry-scan tests (tests/test_qgis_scan.py) run the real
           # analysers from tmp/scan-venv, the same pins as the check container;
           # without them those tests would skip, and a skipped check is not a check.
@@ -77,6 +87,16 @@ jobs:
           /usr/bin/python3 tools/make_plugin_repo.py \
             "dist/waveshed.${VERSION}.zip" --out-dir dist/repo
 
+      # The publish job checks the files it uploads against these sums.
+      - name: Record checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum "waveshed.${VERSION}.zip" repo/latest.json repo/plugins.xml > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -84,16 +104,45 @@ jobs:
           path: |
             dist/waveshed.*.zip
             dist/repo/
+            dist/SHA256SUMS
           retention-days: 90
 
+  # Tags only: a workflow_dispatch run is a dry run and stops after build.
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: waveshed-plugin-${{ needs.build.outputs.version }}
+          path: dist
+
+      # The artifact must hold exactly what build recorded, the ZIP of this
+      # version included.
+      - name: Check checksums
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          if ! awk -v zip="waveshed.${VERSION}.zip" '$2 == zip { found = 1 } END { exit !found }' SHA256SUMS; then
+            echo "::error::SHA256SUMS does not list waveshed.${VERSION}.zip"
+            exit 1
+          fi
+          sha256sum --strict -c SHA256SUMS
+
       - name: Upload to R2
-        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           ENDPOINT: ${{ secrets.R2_S3_ENDPOINT }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           ZIP="waveshed.${VERSION}.zip"
@@ -180,10 +229,9 @@ jobs:
       # What QGIS users actually see: the waveshed.io relays must serve this version,
       # and the ZIP behind them must hash to what latest.json says.
       - name: Verify publication
-        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           /usr/bin/python3 - <<'PY'
           import hashlib, json, os, sys, time, urllib.request

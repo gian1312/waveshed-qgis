@@ -1772,10 +1772,16 @@ merely contain `token`/`password`/`secret` trip Bandit B105 even for
 harmless values; `package.py` writes every ZIP entry 0644 because the registry
 flags executable bits.
 
-Release = push tag `v<metadata version>`. `.github/workflows/release.yml` runs
+Release = push tag `v<metadata version>`. `.github/workflows/release.yml`
+job `build` (no secrets; installs from apt and PyPI) runs
 the full test suite (distro Python + python3-gdal, so nothing is skipped for
-want of GDAL), `package.py --release`, `tools/make_plugin_repo.py` (writes
-`plugins.xml` + `latest.json` from the metadata *inside* the ZIP), uploads to
+want of GDAL), `package.py --release` (ships only files `git ls-files` lists
+under `waveshed/`, denylist still applied; fails without git or outside a
+checkout), `tools/make_plugin_repo.py` (writes
+`plugins.xml` + `latest.json` from the metadata *inside* the ZIP) and records
+`dist/SHA256SUMS` in the artifact. Job `publish` (tags only, `needs: build`,
+the only job with the R2 secrets; installs nothing, no checkout) downloads the
+artifact, runs `sha256sum -c`, then uploads to
 R2 `waveshed-releases` — `qgis/waveshed.<V>.zip` (immutable, never
 overwritten), then `qgis/latest.json`, then `qgis/plugins.xml` — and waits
 until `https://waveshed.io/qgis/latest.json` / `plugins.xml` (AETHER_Web
