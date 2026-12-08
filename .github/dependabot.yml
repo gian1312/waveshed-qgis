@@ -1,0 +1,13 @@
+# Dependabot: keep the commit pins of the GitHub Actions current (a hash cannot
+# be followed by hand): one grouped pull request a month. The plugin has no pip
+# dependencies of its own; the test and scan tools the workflow installs run in
+# the build job, which holds no secrets.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
