@@ -30,6 +30,11 @@ users see those links without credentials, so a private or missing repository
 least one trusted manifest-signing key (64 hex): a public build without one
 would refuse every signed engine release. Plain builds only warn.
 
+``--release`` ships only files git tracks (``git ls-files -z waveshed``), with
+the rules above still applied: a stray local file in ``waveshed/`` must not
+reach users. It fails when git is missing or the folder is not a git
+checkout. Plain builds walk the folder as before.
+
 Usage: ``python package.py [--release] [OUT_DIR]``
 
 Uses only the standard library (no external ``zip`` binary required).
@@ -44,11 +49,12 @@ import hashlib
 import re
 import os
 import stat
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 import zipfile
-from typing import Iterator, List, Tuple
+from typing import Iterator, List, Optional, Set, Tuple
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -155,13 +161,44 @@ def enforce_size(size_bytes: int) -> None:
 # ---------------------------------------------------------------------------
 
 
+def tracked_files(repo_root: str) -> Set[str]:
+    """The files under ``waveshed/`` that git tracks, as ``/``-separated
+    paths relative to *repo_root*. Raises :class:`BuildError` when git is
+    missing, *repo_root* is not a git checkout, or nothing is tracked."""
+    try:
+        result = subprocess.run(  # nosec B603 B607 - fixed git command
+            ["git", "ls-files", "-z", "--", PACKAGE_NAME],
+            cwd=repo_root, capture_output=True, check=False,
+        )
+    except OSError as exc:
+        raise BuildError(
+            f"--release ships only files git tracks, but git could not be "
+            f"run ({exc}). Install git, or build from a git checkout."
+        ) from exc
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise BuildError(
+            f"--release ships only files git tracks, but git ls-files failed "
+            f"in {repo_root}: {detail or 'exit ' + str(result.returncode)}. "
+            f"Build from a git checkout."
+        )
+    files = {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
+    if not files:
+        raise BuildError(
+            f"--release ships only files git tracks, but git tracks nothing "
+            f"under {PACKAGE_NAME}/ in {repo_root}."
+        )
+    return files
+
+
 def iter_plugin_files(
-    pkg_dir: str, repo_root: str
+    pkg_dir: str, repo_root: str, tracked: Optional[Set[str]] = None
 ) -> Iterator[Tuple[str, str]]:
     """Yield ``(abs_path, arcname)`` for each file to include.
 
     ``arcname`` is relative to *repo_root* so the archive is rooted at
     ``waveshed/``. Raises :class:`BuildError` on a binary artifact or secret.
+    With *tracked* (see :func:`tracked_files`) any other file is left out.
     """
     for dirpath, dirnames, filenames in os.walk(pkg_dir):
         # Prune skipped directories in place so we never descend into them.
@@ -169,6 +206,8 @@ def iter_plugin_files(
         for name in sorted(filenames):
             abs_path = os.path.join(dirpath, name)
             arcname = os.path.relpath(abs_path, repo_root)
+            if tracked is not None and arcname.replace(os.sep, "/") not in tracked:
+                continue
             if is_skipped_file(arcname):
                 continue
             if is_binary_artifact(arcname):
@@ -191,11 +230,15 @@ def read_version(metadata_path: str) -> str:
     raise BuildError(f"No 'version=' found in {metadata_path}")
 
 
-def build_zip(repo_root: str, out_dir: str) -> str:
-    """Build the plugin ZIP and return its path. Raises :class:`BuildError`."""
+def build_zip(repo_root: str, out_dir: str, tracked_only: bool = False) -> str:
+    """Build the plugin ZIP and return its path. Raises :class:`BuildError`.
+
+    *tracked_only* (``--release``): only files git tracks are packaged.
+    """
     pkg_dir = os.path.join(repo_root, PACKAGE_NAME)
     if not os.path.isdir(pkg_dir):
         raise BuildError(f"Package directory not found: {pkg_dir}")
+    tracked = tracked_files(repo_root) if tracked_only else None
 
     version = read_version(os.path.join(pkg_dir, "metadata.txt"))
     os.makedirs(out_dir, exist_ok=True)
@@ -204,7 +247,7 @@ def build_zip(repo_root: str, out_dir: str) -> str:
         os.remove(zip_path)
 
     # Collect first (fully validated) so a failure leaves no partial ZIP.
-    entries = list(iter_plugin_files(pkg_dir, repo_root))
+    entries = list(iter_plugin_files(pkg_dir, repo_root, tracked))
     for name in ROOT_FILES:
         src = os.path.join(repo_root, name)
         if not os.path.isfile(src):
@@ -362,7 +405,8 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
         "--release", action="store_true",
         help="pre-publish build: also fail unless every homepage/tracker/"
              "repository URL in metadata.txt answers HTTP 200 and "
-             "release_keys.py lists a trusted manifest-signing key")
+             "release_keys.py lists a trusted manifest-signing key; ships "
+             "only files git tracks")
     return parser.parse_args(argv)
 
 
@@ -380,7 +424,7 @@ def main(argv: List[str] | None = None) -> int:
             if problems:
                 raise BuildError("; ".join(problems))
         check_manifest_keys(repo_root, release)
-        build_zip(repo_root, out_dir)
+        build_zip(repo_root, out_dir, tracked_only=release)
     except BuildError as exc:
         print(f"BUILD FAILED: {exc}", file=sys.stderr)
         return 1

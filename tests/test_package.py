@@ -4,6 +4,8 @@ Pure filesystem simulation — no network, no real binaries.
 """
 
 import os
+import shutil
+import subprocess
 import zipfile
 
 import pytest
@@ -168,6 +170,99 @@ class TestIterAndBuild:
         assert pkg.read_version(str(meta)) == "1.2.3"
 
 
+class TestReleaseShipsOnlyTrackedFiles:
+    """--release packages only files git tracks: a stray local file in
+    waveshed/ must not reach users. Plain builds are unchanged."""
+
+    TRACKED = ("waveshed/__init__.py", "waveshed/plugin.py",
+               "waveshed/metadata.txt", "waveshed/resources_rc.py")
+
+    def _tree(self, root):
+        TestIterAndBuild()._make_tree(root)
+        _touch(os.path.join(root, "waveshed", "stray_notes.py"))   # untracked
+
+    def _fake_git(self, monkeypatch, stdout, returncode=0, stderr=b""):
+        calls = []
+
+        def run(cmd, cwd=None, **kwargs):
+            calls.append((cmd, cwd))
+            return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+        monkeypatch.setattr(pkg.subprocess, "run", run)
+        return calls
+
+    def _names(self, zip_path):
+        with zipfile.ZipFile(zip_path) as zf:
+            return sorted(zf.namelist())
+
+    def test_untracked_file_is_left_out_of_the_release_zip(self, tmp_path, monkeypatch):
+        root = str(tmp_path)
+        self._tree(root)
+        calls = self._fake_git(
+            monkeypatch, b"".join(n.encode() + b"\0" for n in self.TRACKED))
+        names = self._names(pkg.build_zip(root, os.path.join(root, "dist"),
+                                          tracked_only=True))
+        assert calls == [(["git", "ls-files", "-z", "--", "waveshed"], root)]
+        # Tracked, but still excluded by the denylist: resources_rc.py.
+        assert names == ["waveshed/LICENSE", "waveshed/__init__.py",
+                         "waveshed/metadata.txt", "waveshed/plugin.py"]
+
+    def test_plain_build_is_unchanged_and_never_runs_git(self, tmp_path, monkeypatch):
+        root = str(tmp_path)
+        self._tree(root)
+        calls = self._fake_git(monkeypatch, b"")
+        names = self._names(pkg.build_zip(root, os.path.join(root, "dist")))
+        assert calls == []
+        assert "waveshed/stray_notes.py" in names
+        assert "waveshed/core/api_key.py" in names
+
+    def test_tracked_secret_still_fails(self, tmp_path, monkeypatch):
+        root = str(tmp_path)
+        self._tree(root)
+        _touch(os.path.join(root, "waveshed", "vendor_keys.json"))
+        self._fake_git(monkeypatch, b"waveshed/vendor_keys.json\0")
+        with pytest.raises(pkg.BuildError, match="secret"):
+            pkg.build_zip(root, os.path.join(root, "dist"), tracked_only=True)
+
+    def test_no_git_or_no_checkout_fails_clearly(self, tmp_path, monkeypatch):
+        root = str(tmp_path)
+        self._tree(root)
+
+        def missing(*a, **k):
+            raise FileNotFoundError("git")
+        monkeypatch.setattr(pkg.subprocess, "run", missing)
+        with pytest.raises(pkg.BuildError, match="git could not be run"):
+            pkg.build_zip(root, os.path.join(root, "dist"), tracked_only=True)
+        self._fake_git(monkeypatch, b"", 128,
+                       b"fatal: not a git repository (or any of the parent directories): .git")
+        with pytest.raises(pkg.BuildError, match="not a git repository.*git checkout"):
+            pkg.build_zip(root, os.path.join(root, "dist"), tracked_only=True)
+        self._fake_git(monkeypatch, b"")
+        with pytest.raises(pkg.BuildError, match="tracks nothing"):
+            pkg.build_zip(root, os.path.join(root, "dist"), tracked_only=True)
+        assert not os.path.exists(os.path.join(root, "dist"))   # no ZIP
+
+    def test_with_the_real_git(self, tmp_path, monkeypatch):
+        """Runs everywhere, never skips: with git, a real index decides;
+        without git (the check container has none), the clear failure."""
+        root = str(tmp_path)
+        self._tree(root)
+        out = os.path.join(root, "dist")
+        if shutil.which("git") is None:
+            with pytest.raises(pkg.BuildError, match="git could not be run"):
+                pkg.build_zip(root, out, tracked_only=True)
+            return
+        # tmp_path may sit inside another checkout: do not look above it.
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.path.dirname(root))
+        with pytest.raises(pkg.BuildError, match="git checkout"):
+            pkg.build_zip(root, out, tracked_only=True)
+        subprocess.run(["git", "init", "-q", root], check=True)
+        subprocess.run(["git", "add", "--", *self.TRACKED], cwd=root, check=True)
+        names = self._names(pkg.build_zip(root, out, tracked_only=True))
+        assert "waveshed/stray_notes.py" not in names
+        assert names == ["waveshed/LICENSE", "waveshed/__init__.py",
+                         "waveshed/metadata.txt", "waveshed/plugin.py"]
+
+
 class TestReleaseUrlCheck:
     """--release: metadata.txt URLs must answer 200 anonymously (no network here)."""
 
@@ -239,7 +334,8 @@ class TestCommandLine:
 
     def test_existing_call_forms(self, monkeypatch):
         built, checked = [], []
-        monkeypatch.setattr(pkg, "build_zip", lambda root, out: built.append(out))
+        monkeypatch.setattr(pkg, "build_zip", lambda root, out, tracked_only:
+                            built.append((out, tracked_only)))
         monkeypatch.setattr(pkg, "check_manifest_keys",
                             lambda root, release: checked.append(release))
         monkeypatch.setattr(pkg, "check_public_urls", lambda path: [])
@@ -248,5 +344,6 @@ class TestCommandLine:
         assert pkg.main(["/tmp/scan-out"]) == 0         # tools/qgis_scan.py
         assert pkg.main(["--release", "dist"]) == 0     # release.yml
         assert pkg.main(["dist", "--release"]) == 0
-        assert built == [os.path.join(repo, "dist"), "/tmp/scan-out", "dist", "dist"]
+        assert built == [(os.path.join(repo, "dist"), False), ("/tmp/scan-out", False),
+                         ("dist", True), ("dist", True)]
         assert checked == [False, False, True, True]
